@@ -29,7 +29,8 @@ export class Game {
     this.lastDirection = this.random() < 0.5 ? -1 : 1;
     this.step = 0;
     this.#extendStairs();
-    this.facing = 1;
+    // Start facing the first stair, so the first move is always a plain climb.
+    this.facing = this.stairs[1].col - this.stairs[0].col;
     this.gauge = 1;
     this.coins = 0;
     this.state = 'ready'; // 'ready' | 'playing' | 'over'

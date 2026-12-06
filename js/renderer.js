@@ -121,8 +121,8 @@ export class Renderer {
   #drawPlayer(game, character) {
     const size = SHEETS.characters.tile;
     const frame = character.frames[game.step % character.frames.length];
-    // The source sprites face right.
-    this.#drawTile('characters', frame, Math.round(this.player.x - size / 2), Math.round(this.player.y - size), game.facing < 0);
+    // The source sprites face left.
+    this.#drawTile('characters', frame, Math.round(this.player.x - size / 2), Math.round(this.player.y - size), game.facing > 0);
   }
 
   // Sky above, a horizon strip, and ground below, scrolled slower than the stairs.
