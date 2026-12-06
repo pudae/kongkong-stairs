@@ -1,6 +1,8 @@
-// Draws the game state onto the canvas. Owns only visual state (smoothed positions, fall motion);
-// game rules stay in Game.
+// Draws a run onto the canvas. Owns only visual state (hop motion, particles, camera, screen
+// effects); game rules stay in Game. Call handle() with each game event so effects can react.
 import { SHEETS, TILE, tileRect } from './assets.js';
+import { Background } from './background.js';
+import { THEMES, themeIndexAt } from './themes.js';
 
 // World units are source-art pixels. Stair i's top edge is at y = -i * STEP_Y.
 // STEP_X equals the stair width so straight runs never overlap the character, and
@@ -10,26 +12,39 @@ const STEP_X = STAIR_WIDTH;
 const STEP_Y = 22;
 const VIEW_HEIGHT = 330; // world units shown vertically, before integer scaling
 const PLAYER_SCREEN_Y = 0.62; // player's vertical position as a fraction of the canvas height
-const FOLLOW_RATE = 28;
 const CAMERA_RATE = 10;
-const BACKGROUND_PARALLAX = 0.3;
+
+const HOP_SECONDS = 0.08;
+const HOP_HEIGHT = 7;
+const SQUASH_SECONDS = 0.12;
+
 const FALL_GRAVITY = 900;
 const FALL_HOP = -160;
 const FALL_DRIFT = 50;
+const FALL_SLOWMO_SECONDS = 0.6; // real seconds of slow motion right after a fall
+const FALL_SLOWMO_RATE = 0.3;
+const FALL_ZOOM = 1.35;
+const ZOOM_RATE = 6;
+
+const TRAIL_LENGTH = 5;
+const TRAIL_INTERVAL = 0.025;
+const FEVER_STREAKS = 14;
 
 function approach(current, target, rate, dt) {
   return current + (target - current) * Math.min(1, rate * dt);
 }
 
-function mod(n, m) {
-  return ((n % m) + m) % m;
+function stairPosition(game, index) {
+  return { x: game.stairs[index].col * STEP_X, y: -index * STEP_Y };
 }
 
 export class Renderer {
-  constructor(canvas, images) {
+  constructor(canvas, images, characterArt) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.images = images;
+    this.characterArt = characterArt;
+    this.background = new Background(images.backgrounds);
     this.time = 0;
     this.resize();
   }
@@ -41,110 +56,301 @@ export class Renderer {
     this.scale = Math.max(2, Math.round(this.canvas.height / VIEW_HEIGHT));
   }
 
-  reset(game) {
-    const { x, y } = this.#stairPosition(game, game.step);
-    this.player = { x, y, vx: 0, vy: 0, falling: false };
+  // flags: [{ height, label, own }] — record markers drawn on those stairs.
+  reset(game, flags) {
+    const { x, y } = stairPosition(game, game.step);
+    this.player = { x, baseY: y, arc: 0, fromX: x, fromY: y, hop: 1, squash: 0, vx: 0, vy: 0, falling: false };
     this.camera = { x, y };
+    this.zoom = 1;
+    this.slowmo = 0;
+    this.shake = 0;
+    this.flash = null;
+    this.feverLevel = 0;
+    this.particles = [];
+    this.texts = [];
+    this.trail = [];
+    this.trailTimer = 0;
+    this.flags = flags;
+    this.background.reset();
+  }
+
+  handle(event, game) {
+    const player = this.player;
+    const feet = { x: player.x, y: player.baseY };
+    switch (event.type) {
+      case 'step': {
+        player.fromX = player.x;
+        player.fromY = player.baseY;
+        player.hop = 0;
+        const target = stairPosition(game, game.step);
+        if (event.item === 'coin' || event.item === 'gem') {
+          const color = event.item === 'gem' ? '#4cc9f0' : '#ffd23f';
+          this.#burst(target.x, target.y - 12, color, event.item === 'gem' ? 12 : 6, 60);
+          this.#text(target.x, target.y - 26, `+${event.coinsGained}`, color);
+        } else if (event.item === 'heart') {
+          this.#burst(target.x, target.y - 12, '#ef476f', 10, 50);
+          this.#text(target.x, target.y - 26, '하트!', '#ef476f');
+        }
+        if (game.inFever) this.#burst(feet.x, feet.y - 8, '#ffe066', 3, 30);
+        if (event.feverStarted) {
+          this.flash = { color: '255, 255, 255', life: 0.25, max: 0.25 };
+          this.shake = Math.max(this.shake, 3);
+          this.#burst(target.x, target.y - 12, '#ffd23f', 18, 110);
+        }
+        break;
+      }
+      case 'blocked':
+        this.shake = Math.max(this.shake, 4);
+        this.flash = { color: '239, 71, 111', life: 0.3, max: 0.3 };
+        this.#burst(feet.x, feet.y - 14, '#ef476f', 12, 70);
+        this.#text(feet.x, feet.y - 30, '하트 사용!', '#ef476f');
+        break;
+      case 'fall':
+      case 'timeout':
+        player.falling = true;
+        player.vx = game.facing * FALL_DRIFT;
+        player.vy = FALL_HOP;
+        player.arc = 0;
+        this.slowmo = FALL_SLOWMO_SECONDS;
+        this.shake = Math.max(this.shake, 6);
+        break;
+      default:
+        break;
+    }
   }
 
   update(dt, game) {
     this.time += dt;
-    const player = this.player;
-    if (game.state === 'over') {
-      if (!player.falling) {
-        player.falling = true;
-        player.vx = game.facing * FALL_DRIFT;
-        player.vy = FALL_HOP;
-      }
-      player.vy += FALL_GRAVITY * dt;
-      player.x += player.vx * dt;
-      player.y += player.vy * dt;
-      return;
+    let worldDt = dt;
+    if (this.slowmo > 0) {
+      this.slowmo = Math.max(0, this.slowmo - dt);
+      worldDt = dt * FALL_SLOWMO_RATE;
     }
-    const target = this.#stairPosition(game, game.step);
-    player.x = approach(player.x, target.x, FOLLOW_RATE, dt);
-    player.y = approach(player.y, target.y, FOLLOW_RATE, dt);
-    this.camera.x = approach(this.camera.x, player.x, CAMERA_RATE, dt);
-    this.camera.y = approach(this.camera.y, player.y, CAMERA_RATE, dt);
+    this.background.update(dt, game.step);
+
+    const player = this.player;
+    if (player.falling) {
+      player.vy += FALL_GRAVITY * worldDt;
+      player.x += player.vx * worldDt;
+      player.baseY += player.vy * worldDt;
+    } else {
+      const target = stairPosition(game, game.step);
+      if (player.hop < 1) {
+        player.hop = Math.min(1, player.hop + worldDt / HOP_SECONDS);
+        player.x = player.fromX + (target.x - player.fromX) * player.hop;
+        player.baseY = player.fromY + (target.y - player.fromY) * player.hop;
+        player.arc = Math.sin(Math.PI * player.hop) * HOP_HEIGHT;
+        if (player.hop === 1) {
+          player.squash = SQUASH_SECONDS;
+          this.#dust(target.x, target.y);
+        }
+      } else {
+        player.x = target.x;
+        player.baseY = target.y;
+        player.arc = 0;
+      }
+      this.camera.x = approach(this.camera.x, player.x, CAMERA_RATE, dt);
+      this.camera.y = approach(this.camera.y, player.baseY, CAMERA_RATE, dt);
+    }
+    player.squash = Math.max(0, player.squash - worldDt);
+
+    this.trailTimer -= dt;
+    if (!game.inFever) {
+      this.trail = [];
+    } else if (this.trailTimer <= 0) {
+      this.trailTimer = TRAIL_INTERVAL;
+      this.trail.unshift({ x: player.x, y: player.baseY - player.arc });
+      this.trail.length = Math.min(this.trail.length, TRAIL_LENGTH);
+    }
+
+    this.zoom = approach(this.zoom, player.falling ? FALL_ZOOM : 1, ZOOM_RATE, dt);
+    this.feverLevel = approach(this.feverLevel, game.inFever ? 1 : 0, 6, dt);
+    this.shake = Math.max(0, this.shake - dt * 20);
+    if (this.flash) {
+      this.flash.life -= dt;
+      if (this.flash.life <= 0) this.flash = null;
+    }
+
+    for (const p of this.particles) {
+      p.life -= worldDt;
+      p.vy += p.gravity * worldDt;
+      p.x += p.vx * worldDt;
+      p.y += p.vy * worldDt;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+    for (const t of this.texts) {
+      t.life -= worldDt;
+      t.y -= 22 * worldDt;
+    }
+    this.texts = this.texts.filter((t) => t.life > 0);
   }
 
-  draw(game, character) {
-    const { ctx, canvas, scale, camera } = this;
+  draw(game, characterId) {
+    const { ctx, canvas, camera } = this;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    this.#drawBackground();
+    this.background.draw(ctx, canvas, this.scale, camera.x);
+    if (this.feverLevel > 0.01) this.#drawFeverSky();
 
+    const s = this.scale * this.zoom;
+    const shakeX = this.shake > 0 ? (Math.random() * 2 - 1) * this.shake * s : 0;
+    const shakeY = this.shake > 0 ? (Math.random() * 2 - 1) * this.shake * s : 0;
     // Snap the camera to whole device pixels so pixel art does not shimmer.
-    const originX = Math.round(canvas.width / 2 - camera.x * scale);
-    const originY = Math.round(canvas.height * PLAYER_SCREEN_Y - camera.y * scale);
-    ctx.setTransform(scale, 0, 0, scale, originX, originY);
+    const originX = Math.round(canvas.width / 2 - camera.x * s + shakeX);
+    const originY = Math.round(canvas.height * PLAYER_SCREEN_Y - camera.y * s + shakeY);
+    ctx.setTransform(s, 0, 0, s, originX, originY);
 
-    const topWorldY = -originY / scale;
-    const bottomWorldY = (canvas.height - originY) / scale;
+    const topWorldY = -originY / s;
+    const bottomWorldY = (canvas.height - originY) / s;
     const first = Math.max(0, Math.floor(-bottomWorldY / STEP_Y) - 1);
-    const last = Math.min(game.stairs.length - 1, Math.ceil(-topWorldY / STEP_Y) + 1);
+    const last = Math.min(game.stairs.length - 1, Math.ceil(-topWorldY / STEP_Y) + 2);
     for (let i = first; i <= last; i++) this.#drawStair(game, i);
-    this.#drawPlayer(game, character);
-  }
-
-  #stairPosition(game, index) {
-    return { x: game.stairs[index].col * STEP_X, y: -index * STEP_Y };
-  }
-
-  #drawTile(sheetName, index, x, y, flip = false) {
-    const sheet = SHEETS[sheetName];
-    const { sx, sy, size } = tileRect(sheet, index);
-    const ctx = this.ctx;
-    if (!flip) {
-      ctx.drawImage(this.images[sheetName], sx, sy, size, size, x, y, size, size);
-      return;
+    for (const flag of this.flags) {
+      if (flag.height >= first && flag.height <= last) this.#drawFlag(game, flag);
     }
-    ctx.save();
-    ctx.translate(x + size, y);
-    ctx.scale(-1, 1);
-    ctx.drawImage(this.images[sheetName], sx, sy, size, size, 0, 0, size, size);
-    ctx.restore();
+    this.#drawPlayer(game, characterId);
+    this.#drawParticles();
+
+    if (this.flash) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = `rgba(${this.flash.color}, ${0.55 * (this.flash.life / this.flash.max)})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
+  #drawTile(index, x, y, size = SHEETS.tiles.tile) {
+    const { sx, sy, size: source } = tileRect(SHEETS.tiles, index);
+    this.ctx.drawImage(this.images.tiles, sx, sy, source, source, x, y, size, size);
   }
 
   #drawStair(game, index) {
-    const { x, y } = this.#stairPosition(game, index);
+    const { x, y } = stairPosition(game, index);
+    const { stairs } = THEMES[themeIndexAt(index)];
     const half = STAIR_WIDTH / 2;
-    this.#drawTile('tiles', TILE.stairLeft, x - half, y);
-    this.#drawTile('tiles', TILE.stairRight, x, y);
-    if (game.stairs[index].coin) {
-      const frame = TILE.coinFrames[Math.floor(this.time * 4) % TILE.coinFrames.length];
-      const bob = Math.round(Math.sin(this.time * 5 + index) * 1.5);
-      this.#drawTile('tiles', frame, x - SHEETS.tiles.tile / 2, y - 20 + bob);
-    }
+    this.#drawTile(stairs.left, x - half, y);
+    this.#drawTile(stairs.right, x, y);
+    const item = game.stairs[index].item;
+    if (!item) return;
+    const bob = Math.round(Math.sin(this.time * 5 + index) * 1.5);
+    const tile = item === 'coin'
+      ? TILE.coinFrames[Math.floor(this.time * 4) % TILE.coinFrames.length]
+      : item === 'gem' ? TILE.gem : TILE.heart;
+    this.#drawTile(tile, x - SHEETS.tiles.tile / 2, y - 20 + bob);
   }
 
-  #drawPlayer(game, character) {
-    const size = SHEETS.characters.tile;
-    const frame = character.frames[game.step % character.frames.length];
+  #drawFlag(game, flag) {
+    const { x, y } = stairPosition(game, flag.height);
+    const size = SHEETS.tiles.tile;
+    const poleX = x + STAIR_WIDTH / 2 - size + 2;
+    this.#drawTile(TILE.flagPole, poleX, y - size);
+    this.#drawTile(TILE.flagFrames[Math.floor(this.time * 3) % TILE.flagFrames.length], poleX, y - size * 2);
+    this.#label(flag.label, poleX + size / 2, y - size * 2 - 2, flag.own ? '#ffd23f' : '#ffffff', 7);
+  }
+
+  #drawPlayer(game, characterId) {
+    const { ctx, player } = this;
+    const art = this.characterArt.get(characterId);
+    const size = art.size;
+    const frame = game.step % art.frameCount;
     // The source sprites face left.
-    this.#drawTile('characters', frame, Math.round(this.player.x - size / 2), Math.round(this.player.y - size), game.facing > 0);
+    const flip = game.facing > 0 ? -1 : 1;
+    const drawAt = (x, y, alpha, scaleX = 1, scaleY = 1) => {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(x), Math.round(y));
+      ctx.scale(flip * scaleX, scaleY);
+      ctx.drawImage(art.canvas, frame * size, 0, size, size, -size / 2, -size, size, size);
+      ctx.restore();
+    };
+
+    this.trail.forEach((ghost, i) => drawAt(ghost.x, ghost.y, 0.35 * (1 - i / TRAIL_LENGTH)));
+
+    let scaleX = 1;
+    let scaleY = 1;
+    if (player.squash > 0) {
+      const k = player.squash / SQUASH_SECONDS;
+      scaleX = 1 + 0.25 * k;
+      scaleY = 1 - 0.25 * k;
+    } else if (player.hop < 1) {
+      scaleX = 0.9;
+      scaleY = 1.1;
+    }
+    const y = player.baseY - player.arc;
+    drawAt(player.x, y, 1, scaleX, scaleY);
+
+    if (game.shield && !player.falling) {
+      const heart = 9;
+      const bob = Math.sin(this.time * 6) * 1.5;
+      this.#drawTile(TILE.heart, Math.round(player.x - heart / 2), Math.round(y - size - heart + bob), heart);
+    }
   }
 
-  // Sky above, a horizon strip, and ground below, scrolled slower than the stairs.
-  #drawBackground() {
-    const { ctx, canvas, scale, camera } = this;
-    const sheet = SHEETS.backgrounds;
-    const tileSize = sheet.tile * scale;
-    const horizonY = Math.round(canvas.height * PLAYER_SCREEN_Y - camera.y * scale * BACKGROUND_PARALLAX);
-    const offsetX = Math.round(-camera.x * scale * BACKGROUND_PARALLAX);
-    const firstColumn = Math.floor(-offsetX / tileSize);
-    const lastColumn = Math.ceil((canvas.width - offsetX) / tileSize);
-    // Row k sits at horizonY + (k - 1) * tileSize: k < 0 sky, k = 0 horizon strip, k > 0 ground.
-    const firstRow = Math.floor(-horizonY / tileSize);
-    const lastRow = Math.ceil((canvas.height - horizonY) / tileSize) + 1;
-
-    for (let k = firstRow; k <= lastRow; k++) {
-      const tiles = k < 0 ? TILE.skyColumns : k === 0 ? TILE.horizonColumns : TILE.groundColumns;
-      const y = horizonY + (k - 1) * tileSize;
-      for (let c = firstColumn; c <= lastColumn; c++) {
-        const { sx, sy, size } = tileRect(sheet, tiles[mod(c, tiles.length)]);
-        ctx.drawImage(this.images.backgrounds, sx, sy, size, size, offsetX + c * tileSize, y, tileSize, tileSize);
-      }
+  #drawParticles() {
+    const ctx = this.ctx;
+    for (const p of this.particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
     }
+    ctx.globalAlpha = 1;
+    for (const t of this.texts) {
+      ctx.globalAlpha = Math.min(1, (t.life / t.max) * 2);
+      this.#label(t.text, t.x, t.y, t.color, 8);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  #label(text, x, y, color, size) {
+    const ctx = this.ctx;
+    ctx.font = `900 ${size}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#2b2d42';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
+
+  // Rainbow tint and falling light streaks behind the stairs while a fever lasts.
+  #drawFeverSky() {
+    const { ctx, canvas } = this;
+    const level = this.feverLevel;
+    ctx.fillStyle = `hsla(${(this.time * 160) % 360}, 90%, 60%, ${0.22 * level})`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.45 * level})`;
+    const width = Math.max(2, Math.round(this.scale / 2));
+    const length = canvas.height * 0.12;
+    for (let i = 0; i < FEVER_STREAKS; i++) {
+      const x = ((i * 0.618) % 1) * canvas.width;
+      const y = ((this.time * 1.6 + i * 0.37) % 1) * (canvas.height + length) - length;
+      ctx.fillRect(Math.round(x), Math.round(y), width, length);
+    }
+  }
+
+  #dust(x, y) {
+    for (let i = 0; i < 4; i++) {
+      const side = i < 2 ? -1 : 1;
+      this.particles.push({
+        x: x + side * 6, y: y - 1, vx: side * (15 + Math.random() * 20), vy: -10 - Math.random() * 20,
+        gravity: 60, life: 0.3, max: 0.3, size: 2, color: '#f4f1de',
+      });
+    }
+  }
+
+  #burst(x, y, color, count, speed) {
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + Math.random() * 0.5;
+      const v = speed * (0.6 + Math.random() * 0.4);
+      this.particles.push({
+        x, y, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v - 20,
+        gravity: 120, life: 0.45, max: 0.45, size: 2, color,
+      });
+    }
+  }
+
+  #text(x, y, text, color) {
+    this.texts.push({ x, y, text, color, life: 0.7, max: 0.7 });
   }
 }

@@ -12,11 +12,24 @@
 <body>
   <main id="app">
     <canvas id="stage"></canvas>
+    <div id="danger" class="danger"></div>
 
     <div id="hud" hidden>
-      <div class="gauge"><div id="gauge-fill" class="gauge-fill"></div></div>
+      <div class="meters">
+        <div class="gauge"><div id="gauge-fill" class="gauge-fill"></div></div>
+        <div class="fever-meter">
+          <span id="fever-label" class="fever-label">피버</span>
+          <div class="fever-bar"><div id="fever-fill" class="fever-fill"></div></div>
+        </div>
+      </div>
+      <p id="hud-mode" class="hud-mode" hidden>오늘의 계단</p>
       <div id="hud-score" class="hud-score">0</div>
-      <div class="hud-coins"><span id="hud-coin-icon"></span><span id="hud-coins">0</span></div>
+      <div class="hud-row">
+        <span class="hud-coins"><span id="hud-coin-icon"></span><span id="hud-coins">0</span></span>
+        <span id="hud-shield" class="hud-shield" hidden></span>
+      </div>
+      <div id="hud-combo" class="hud-combo" hidden></div>
+      <p id="hud-banner" class="hud-banner"></p>
       <p id="hud-hint" class="hud-hint">버튼을 눌러 출발!</p>
     </div>
 
@@ -36,12 +49,17 @@
           </div>
         </div>
         <button id="btn-start" class="primary">시작하기</button>
+        <button id="btn-daily" class="daily">
+          <span>오늘의 계단</span>
+          <small id="title-daily-best"></small>
+        </button>
         <div class="button-row">
           <button id="btn-open-players">플레이어</button>
           <button id="btn-open-characters">캐릭터</button>
+          <button id="btn-open-missions">미션 <span id="title-missions" class="badge"></span></button>
           <button id="btn-open-ranking">순위표</button>
         </div>
-        <p class="help">계단이 이어지는 쪽이 바뀌면 <b>방향 바꾸기</b>, 그대로면 <b>오르기</b>!<br>키보드: ← / Z 방향 바꾸기, → / X 오르기</p>
+        <p class="help">계단이 이어지는 쪽이 바뀌면 <b>방향 바꾸기</b>, 그대로면 <b>오르기</b>!<br>머뭇거리지 않고 계속 오르면 콤보가 쌓이고, 40콤보면 <b>피버</b>!<br>키보드: ← / Z 방향 바꾸기, → / X 오르기</p>
       </div>
     </section>
 
@@ -62,8 +80,19 @@
     <section id="screen-characters" class="screen" hidden>
       <div class="card">
         <h2>캐릭터</h2>
-        <p class="muted">가진 코인 <b id="characters-coins">0</b>개 · 계단 위 코인을 모아 새 캐릭터를 열어요.</p>
+        <p class="muted">가진 코인 <b id="characters-coins">0</b>개 · 계단 위 코인과 미션 보상으로 새 캐릭터를 열어요.</p>
         <div id="character-grid" class="character-grid"></div>
+        <button data-back>뒤로</button>
+      </div>
+    </section>
+
+    <section id="screen-missions" class="screen" hidden>
+      <div class="card">
+        <h2>오늘의 미션</h2>
+        <p class="muted">매일 바뀌어요. 가족 모두 같은 미션이에요.</p>
+        <ul id="mission-list" class="list missions"></ul>
+        <h2>업적</h2>
+        <ul id="achievement-list" class="list missions"></ul>
         <button data-back>뒤로</button>
       </div>
     </section>
@@ -71,7 +100,12 @@
     <section id="screen-ranking" class="screen" hidden>
       <div class="card">
         <h2>우리 가족 순위</h2>
+        <div class="tabs">
+          <button data-ranking-mode="free">최고 기록</button>
+          <button data-ranking-mode="daily">오늘의 계단</button>
+        </div>
         <ol id="ranking-list" class="list ranking"></ol>
+        <p id="ranking-empty" class="muted" hidden>아직 오늘의 계단을 한 사람이 없어요.</p>
         <button data-back>뒤로</button>
       </div>
     </section>
@@ -79,9 +113,12 @@
     <section id="screen-gameover" class="screen" hidden>
       <div class="card">
         <h2 id="over-title"></h2>
+        <p id="over-mode" class="chip" hidden>오늘의 계단</p>
         <div class="big-score"><span id="over-score">0</span>층</div>
-        <p id="over-record" class="record" hidden>새 기록!</p>
-        <p>최고 기록 <b id="over-best">0</b>층 · 얻은 코인 <b id="over-coins">0</b>개</p>
+        <p id="over-record" class="record" hidden></p>
+        <p id="over-stats"></p>
+        <ul id="over-rewards" class="rewards" hidden></ul>
+        <ul id="over-notes" class="notes"></ul>
         <button id="btn-retry" class="primary">다시 하기</button>
         <button id="btn-home">처음으로</button>
       </div>

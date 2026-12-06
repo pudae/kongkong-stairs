@@ -1,14 +1,19 @@
 import { loadSheetImages } from './assets.js';
 import { Sfx } from './audio.js';
-import { DEFAULT_CHARACTER_ID, findCharacter } from './characters.js';
+import { todayKey } from './calendar.js';
+import { buildCharacterArt } from './character-art.js';
+import { DEFAULT_CHARACTER_ID } from './characters.js';
 import { Game } from './game.js';
 import { bindInput } from './input.js';
-import { Profiles } from './profiles.js';
+import { Profiles, dailyBestOf } from './profiles.js';
+import { createSeededRandom } from './random.js';
 import { Renderer } from './renderer.js';
-import { UI } from './ui.js';
+import { THEME_FLOORS, THEMES, themeIndexAt } from './themes.js';
+import { UI } from './ui/ui.js';
 
-const GAME_OVER_DELAY_MS = 900; // lets the fall animation play before the result screen
+const GAME_OVER_DELAY_MS = 1200; // lets the slow-motion fall play before the result screen
 const MAX_FRAME_SECONDS = 0.05; // a long pause (hidden tab) must not drain the gauge at once
+const HEARTBEAT_GAUGE = 0.25; // heartbeat sound below this gauge level, faster as it drops
 
 // localStorage can be blocked (e.g. some private modes); fall back to keeping records in memory.
 function browserStorage() {
@@ -23,49 +28,118 @@ function browserStorage() {
   }
 }
 
+// Record markers for one run: the current player's record and everyone else's on this device.
+// Players with the same record share one flag.
+function recordFlags(profiles, mode, date) {
+  const me = profiles.current;
+  const byHeight = new Map();
+  for (const player of profiles.players) {
+    const height = mode === 'daily' ? dailyBestOf(player, date) : player.best;
+    if (height <= 0) continue;
+    const flag = byHeight.get(height) ?? { height, own: false, others: [], passed: false };
+    if (player.id === me.id) flag.own = true;
+    else flag.others.push(player.name);
+    byHeight.set(height, flag);
+  }
+  return [...byHeight.values()].map((flag) => ({
+    ...flag,
+    label: [...(flag.own ? ['내 기록'] : []), ...flag.others].join(' · '),
+  }));
+}
+
 async function main() {
   const images = await loadSheetImages();
+  const art = buildCharacterArt(images.characters);
   const canvas = document.getElementById('stage');
   const profiles = new Profiles(browserStorage());
-  const game = new Game();
-  const renderer = new Renderer(canvas, images);
+  const renderer = new Renderer(canvas, images, art);
   const sfx = new Sfx();
-  let session = 'menu'; // 'menu' | 'playing' | 'ending'
 
-  const resetStage = () => {
-    game.reset();
-    renderer.reset(game);
+  let session = 'menu'; // 'menu' | 'playing' | 'ending'
+  let game = new Game(Math.random); // also drawn behind the menus
+  let run = null; // { mode, date, flags, overtaken } while a run is played
+  let heartbeatTimer = 0;
+
+  const showMenuStage = () => {
+    game = new Game(Math.random);
+    renderer.reset(game, []);
   };
 
-  const ui = new UI(profiles, {
-    onStart: () => {
-      sfx.unlock();
-      resetStage();
-      session = 'playing';
-      ui.showGame();
-      ui.updateHud(game);
-    },
+  const startRun = (mode) => {
+    sfx.unlock();
+    const date = todayKey();
+    game = new Game(mode === 'daily' ? createSeededRandom(`daily:${date}`) : Math.random);
+    run = { mode, date, flags: recordFlags(profiles, mode, date), overtaken: [] };
+    renderer.reset(game, run.flags);
+    session = 'playing';
+    heartbeatTimer = 0;
+    ui.showGame(mode);
+    ui.hud.update(game);
+  };
+
+  const ui = new UI({
+    profiles,
+    art,
+    onStart: startRun,
     onHome: () => {
-      resetStage();
-      ui.showTitle();
+      showMenuStage();
+      ui.show('title');
     },
   });
+
+  // Banners for passing a record flag or a 100-floor milestone, right after a step.
+  const announceProgress = () => {
+    const floor = game.score;
+    const passed = run.flags.filter((flag) => !flag.passed && floor > flag.height);
+    for (const flag of passed) {
+      flag.passed = true;
+      run.overtaken.push(...flag.others);
+    }
+    const lines = [];
+    let tone = 'gold';
+    if (floor % THEME_FLOORS === 0) {
+      const index = themeIndexAt(floor);
+      const reachedNewTheme = index * THEME_FLOORS === floor;
+      lines.push(reachedNewTheme ? `${floor}층 돌파! ${THEMES[index].name}` : `${floor}층 돌파!`);
+      sfx.milestone();
+    }
+    if (passed.some((flag) => flag.own)) {
+      lines.push('새 기록!');
+      sfx.record();
+    } else if (passed.length > 0) {
+      lines.push(`${passed.flatMap((flag) => flag.others).join(', ')} 추월!`);
+      if (lines.length === 1) tone = 'pink';
+      sfx.overtake();
+    }
+    if (lines.length > 0) ui.hud.showBanner(lines.join('\n'), tone);
+  };
 
   const finishRun = () => {
     session = 'ending';
     sfx.fail();
-    const { previousBest, newBest } = profiles.recordRun(game.score, game.coins);
+    const result = profiles.recordRun(
+      { mode: run.mode, score: game.score, coins: game.coins, maxCombo: game.maxCombo, fevers: game.fevers },
+      run.date,
+    );
     const summary = {
+      mode: run.mode,
       reason: game.overReason,
       score: game.score,
-      best: Math.max(previousBest, game.score),
-      newBest,
+      best: Math.max(result.previousBest, game.score),
+      newBest: result.newBest,
+      dailyBest: Math.max(result.previousDailyBest, game.score),
+      newDailyBest: result.newDailyBest,
       coinsEarned: game.coins,
+      overtaken: run.overtaken,
+      missionsDone: result.missionsDone,
+      achievementsDone: result.achievementsDone,
+      unlockedCharacters: result.unlockedCharacters,
     };
     setTimeout(() => {
       session = 'menu';
-      if (newBest) sfx.record();
-      ui.showGameOver(summary);
+      if (result.newBest || result.newDailyBest) sfx.record();
+      else if (result.rewardCoins > 0) sfx.reward();
+      ui.show('gameover', summary);
     }, GAME_OVER_DELAY_MS);
   };
 
@@ -75,14 +149,25 @@ async function main() {
     onAction: (action) => {
       if (session !== 'playing') return;
       sfx.unlock();
-      const result = action === 'turn' ? game.turn() : game.climb();
-      if (result?.type === 'step') {
-        if (result.coin) sfx.coin();
-        else sfx.step();
-      } else if (result?.type === 'fall') {
+      const event = action === 'turn' ? game.turn() : game.climb();
+      if (!event) return;
+      renderer.handle(event, game);
+      if (event.type === 'step') {
+        sfx.step(game.combo);
+        if (event.item === 'coin') sfx.coin();
+        else if (event.item === 'gem') sfx.gem();
+        else if (event.item === 'heart') sfx.heart();
+        announceProgress();
+        if (event.feverStarted) {
+          sfx.feverStart();
+          ui.hud.showBanner('FEVER!', 'gold');
+        }
+      } else if (event.type === 'blocked') {
+        sfx.shieldBreak();
+      } else if (event.type === 'fall') {
         finishRun();
       }
-      ui.updateHud(game);
+      ui.hud.update(game);
     },
     onConfirm: () => ui.confirm(),
   });
@@ -94,17 +179,31 @@ async function main() {
     const dt = Math.min(MAX_FRAME_SECONDS, (now - lastTime) / 1000);
     lastTime = now;
     if (session === 'playing') {
-      if (game.update(dt)?.type === 'timeout') finishRun();
-      ui.updateHud(game);
+      const event = game.update(dt);
+      if (event?.type === 'timeout') {
+        renderer.handle(event, game);
+        finishRun();
+      } else if (event?.type === 'feverEnd') {
+        sfx.feverEnd();
+      }
+      if (game.state === 'playing' && !game.inFever && game.gauge < HEARTBEAT_GAUGE) {
+        heartbeatTimer -= dt;
+        if (heartbeatTimer <= 0) {
+          sfx.heartbeat();
+          heartbeatTimer = 0.35 + game.gauge * 2.4;
+        }
+      } else {
+        heartbeatTimer = 0;
+      }
+      ui.hud.update(game);
     }
     renderer.update(dt, game);
-    const character = findCharacter(profiles.current?.selected) ?? findCharacter(DEFAULT_CHARACTER_ID);
-    renderer.draw(game, character);
+    renderer.draw(game, profiles.current?.selected ?? DEFAULT_CHARACTER_ID);
     requestAnimationFrame(frame);
   };
 
-  resetStage();
-  ui.showTitle();
+  showMenuStage();
+  ui.show('title');
   requestAnimationFrame(frame);
 }
 

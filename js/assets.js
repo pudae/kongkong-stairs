@@ -5,13 +5,13 @@ export const SHEETS = {
   backgrounds: { url: 'assets/kenney/backgrounds.png', tile: 24, cols: 8, rows: 3 },
 };
 
+// Indexes in the tiles sheet. Stair and background tiles per height live in themes.js.
 export const TILE = {
-  stairLeft: 1,
-  stairRight: 3,
   coinFrames: [151, 152],
-  skyColumns: [0, 1, 2, 3],
-  horizonColumns: [8, 9, 10, 11],
-  groundColumns: [16, 17, 18, 19],
+  gem: 67,
+  heart: 44,
+  flagFrames: [111, 112],
+  flagPole: 131,
 };
 
 export function tileRect(sheet, index) {

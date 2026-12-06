@@ -1,9 +1,20 @@
-// Family player profiles (name, best score, coins, owned characters), persisted in localStorage.
-// Records live only in this browser on this device.
-import { CHARACTERS, DEFAULT_CHARACTER_ID, findCharacter } from './characters.js';
+// Family player profiles, persisted in localStorage. Records live only in this browser on this device.
+//
+// A run is { mode: 'free' | 'daily', score, coins, maxCombo, fevers }.
+import { CHARACTERS, DEFAULT_CHARACTER_ID, charactersUnlockedBy, findCharacter } from './characters.js';
+import {
+  ACHIEVEMENTS,
+  MISSION_KIND_IDS,
+  applyRunToMissions,
+  dailyMissions,
+  missionStateFor,
+  newlyCompletedAchievements,
+} from './missions.js';
 
 const STORAGE_KEY = 'kongkong-stairs:v1';
-export const MAX_NAME_LENGTH = 10;
+const MAX_NAME_LENGTH = 10;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const STAT_KEYS = ['runs', 'dailyRuns', 'lifetimeCoins', 'bestCombo', 'fevers'];
 
 function newId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -13,37 +24,76 @@ function toCount(value) {
   return Number.isInteger(value) && value >= 0 ? value : 0;
 }
 
+function isDate(value) {
+  return typeof value === 'string' && DATE_PATTERN.test(value);
+}
+
+function emptyStats() {
+  return Object.fromEntries(STAT_KEYS.map((key) => [key, 0]));
+}
+
+function sortedCharacterIds(ids) {
+  return CHARACTERS.filter((c) => ids.has(c.id)).map((c) => c.id);
+}
+
 // Saved data can be from an older build or edited by hand; keep only valid fields.
 function normalizePlayer(raw) {
   if (!raw || typeof raw.id !== 'string' || typeof raw.name !== 'string') return null;
   const name = raw.name.trim().slice(0, MAX_NAME_LENGTH);
   if (!name) return null;
+
+  const achievements = Array.isArray(raw.achievements)
+    ? ACHIEVEMENTS.filter((a) => raw.achievements.includes(a.id)).map((a) => a.id)
+    : [];
+
   const owned = new Set([DEFAULT_CHARACTER_ID]);
   if (Array.isArray(raw.owned)) {
     for (const id of raw.owned) if (findCharacter(id)) owned.add(id);
   }
+  for (const id of achievements) for (const c of charactersUnlockedBy(id)) owned.add(c.id);
+
+  const stats = emptyStats();
+  for (const key of STAT_KEYS) stats[key] = toCount(raw.stats?.[key]);
+
+  const daily = isDate(raw.daily?.date) ? { date: raw.daily.date, best: toCount(raw.daily.best) } : null;
+
+  let missions = null;
+  if (isDate(raw.missions?.date)) {
+    const values = {};
+    for (const kind of MISSION_KIND_IDS) {
+      if (raw.missions.values?.[kind] !== undefined) values[kind] = toCount(raw.missions.values[kind]);
+    }
+    const validIds = dailyMissions(raw.missions.date).map((m) => m.id);
+    const done = Array.isArray(raw.missions.done) ? validIds.filter((id) => raw.missions.done.includes(id)) : [];
+    missions = { date: raw.missions.date, values, done };
+  }
+
   return {
     id: raw.id,
     name,
     best: toCount(raw.best),
     coins: toCount(raw.coins),
-    owned: CHARACTERS.filter((c) => owned.has(c.id)).map((c) => c.id),
+    owned: sortedCharacterIds(owned),
     selected: owned.has(raw.selected) ? raw.selected : DEFAULT_CHARACTER_ID,
+    stats,
+    daily,
+    missions,
+    achievements,
   };
 }
 
 function normalizeData(raw) {
   const players = [];
-  const names = new Set();
   for (const item of Array.isArray(raw?.players) ? raw.players : []) {
     const player = normalizePlayer(item);
-    if (player && !names.has(player.name) && !players.some((p) => p.id === player.id)) {
-      players.push(player);
-      names.add(player.name);
-    }
+    if (player && !players.some((p) => p.id === player.id || p.name === player.name)) players.push(player);
   }
   const currentId = players.some((p) => p.id === raw?.currentId) ? raw.currentId : (players[0]?.id ?? null);
   return { players, currentId };
+}
+
+export function dailyBestOf(player, date) {
+  return player.daily?.date === date ? player.daily.best : 0;
 }
 
 export class Profiles {
@@ -60,8 +110,23 @@ export class Profiles {
     return this.data.players.find((p) => p.id === this.data.currentId) ?? null;
   }
 
-  ranking() {
-    return [...this.data.players].sort((a, b) => b.best - a.best || a.name.localeCompare(b.name, 'ko'));
+  // mode 'free': everyone by best score. mode 'daily': only players who played today's stairs.
+  ranking(mode, date) {
+    const scoreOf = (p) => (mode === 'daily' ? dailyBestOf(p, date) : p.best);
+    return this.data.players
+      .map((player) => ({ player, score: scoreOf(player) }))
+      .filter((entry) => mode !== 'daily' || entry.score > 0)
+      .sort((a, b) => b.score - a.score || a.player.name.localeCompare(b.player.name, 'ko'));
+  }
+
+  // Today's missions for the current player, with progress.
+  todayMissions(date) {
+    const state = missionStateFor(this.#requireCurrent().missions, date);
+    return dailyMissions(date).map((mission) => ({
+      ...mission,
+      progress: Math.min(mission.target, state.values[mission.kind] ?? 0),
+      done: state.done.includes(mission.id),
+    }));
   }
 
   add(rawName) {
@@ -69,14 +134,7 @@ export class Profiles {
     if (!name) return { ok: false, error: '이름을 입력해 주세요.' };
     if (name.length > MAX_NAME_LENGTH) return { ok: false, error: `이름은 ${MAX_NAME_LENGTH}자까지 쓸 수 있어요.` };
     if (this.data.players.some((p) => p.name === name)) return { ok: false, error: '같은 이름이 이미 있어요.' };
-    const player = {
-      id: newId(),
-      name,
-      best: 0,
-      coins: 0,
-      owned: [DEFAULT_CHARACTER_ID],
-      selected: DEFAULT_CHARACTER_ID,
-    };
+    const player = normalizePlayer({ id: newId(), name });
     this.data.players.push(player);
     this.data.currentId = player.id;
     this.#save();
@@ -95,14 +153,47 @@ export class Profiles {
     this.#save();
   }
 
-  // Returns the best score before this run so callers can tell whether it was beaten.
-  recordRun(score, coins) {
+  // Applies a finished run to the current player: records, coins, stats, missions, achievements.
+  recordRun(run, date) {
     const player = this.#requireCurrent();
+    const isDaily = run.mode === 'daily';
+
     const previousBest = player.best;
-    player.best = Math.max(player.best, score);
-    player.coins += coins;
+    player.best = Math.max(previousBest, run.score);
+    const previousDailyBest = isDaily ? dailyBestOf(player, date) : 0;
+    if (isDaily) player.daily = { date, best: Math.max(previousDailyBest, run.score) };
+
+    const stats = player.stats;
+    stats.runs += 1;
+    if (isDaily) stats.dailyRuns += 1;
+    stats.lifetimeCoins += run.coins;
+    stats.bestCombo = Math.max(stats.bestCombo, run.maxCombo);
+    stats.fevers += run.fevers;
+
+    const missionResult = applyRunToMissions(player.missions, run, date);
+    player.missions = missionResult.state;
+    const achievementsDone = newlyCompletedAchievements({ ...stats, best: player.best }, player.achievements);
+    player.achievements = [...player.achievements, ...achievementsDone.map((a) => a.id)];
+
+    const unlockedCharacters = achievementsDone
+      .flatMap((a) => charactersUnlockedBy(a.id))
+      .filter((c) => !player.owned.includes(c.id));
+    player.owned = sortedCharacterIds(new Set([...player.owned, ...unlockedCharacters.map((c) => c.id)]));
+
+    const rewardCoins = [...missionResult.completed, ...achievementsDone].reduce((sum, item) => sum + item.reward, 0);
+    player.coins += run.coins + rewardCoins;
     this.#save();
-    return { previousBest, newBest: score > previousBest };
+
+    return {
+      previousBest,
+      newBest: run.score > previousBest,
+      previousDailyBest,
+      newDailyBest: isDaily && run.score > previousDailyBest,
+      missionsDone: missionResult.completed,
+      achievementsDone,
+      unlockedCharacters,
+      rewardCoins,
+    };
   }
 
   buy(characterId) {
@@ -110,9 +201,10 @@ export class Profiles {
     const character = findCharacter(characterId);
     if (!character) return { ok: false, error: '없는 캐릭터예요.' };
     if (player.owned.includes(characterId)) return { ok: false, error: '이미 가지고 있어요.' };
+    if (character.achievement) return { ok: false, error: '업적을 달성하면 얻는 캐릭터예요.' };
     if (player.coins < character.cost) return { ok: false, error: '코인이 모자라요.' };
     player.coins -= character.cost;
-    player.owned = CHARACTERS.filter((c) => c.id === characterId || player.owned.includes(c.id)).map((c) => c.id);
+    player.owned = sortedCharacterIds(new Set([...player.owned, characterId]));
     player.selected = characterId;
     this.#save();
     return { ok: true };

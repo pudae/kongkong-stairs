@@ -78,10 +78,17 @@ button.primary {
   text-align: center;
 }
 
-.gauge {
-  height: 18px;
+#hud p {
+  margin: 0;
+}
+
+.meters {
   max-width: 420px;
   margin: 0 auto;
+}
+
+.gauge {
+  height: 18px;
   border: 3px solid #2b2d42;
   border-radius: 10px;
   background: #fff;
@@ -102,14 +109,75 @@ button.primary {
   background: #ef476f;
 }
 
+#hud.fever .gauge-fill {
+  background: linear-gradient(90deg, #ff5e7e, #ffd23f, #4cc95a, #4cc9f0, #9b5de5);
+}
+
+.fever-meter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.fever-label {
+  font-size: 0.8rem;
+  font-weight: 900;
+  min-width: 3.6em;
+  text-align: left;
+}
+
+.fever-bar {
+  flex: 1;
+  height: 8px;
+  border: 2px solid #2b2d42;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.7);
+  overflow: hidden;
+}
+
+.fever-fill {
+  height: 100%;
+  transform-origin: left center;
+  background: #9b5de5;
+}
+
+#hud.fever .fever-fill {
+  background: #ffd23f;
+}
+
+#hud.fever .fever-label {
+  color: #ff5e7e;
+  animation: blink 0.3s steps(2) infinite;
+}
+
+.hud-mode {
+  display: inline-block;
+  margin-top: 8px !important;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #2b2d42;
+  color: #ffd23f;
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
 .hud-score {
-  margin-top: 8px;
+  margin-top: 4px;
   font-size: 3.5rem;
   font-weight: 900;
+  line-height: 1.1;
   color: #fff;
   -webkit-text-stroke: 2px #2b2d42;
   paint-order: stroke fill;
   text-shadow: 0 3px 0 #2b2d42;
+}
+
+.hud-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
 }
 
 .hud-coins {
@@ -117,13 +185,107 @@ button.primary {
   align-items: center;
   gap: 6px;
   font-size: 1.3rem;
-  font-weight: 800;
+  font-weight: 900;
+}
+
+/* White text with a dark outline stays readable on both day and night backgrounds. */
+.hud-coins,
+.fever-label,
+.hud-hint {
+  color: #fff;
+  -webkit-text-stroke: 1.5px #2b2d42;
+  paint-order: stroke fill;
+}
+
+.hud-shield {
+  display: inline-flex;
+  animation: beat 0.8s ease-in-out infinite;
+}
+
+.hud-combo {
+  margin-top: 6px;
+  font-size: 1.6rem;
+  font-weight: 900;
+  color: #ffd23f;
+  -webkit-text-stroke: 1.5px #2b2d42;
+  paint-order: stroke fill;
+}
+
+.hud-combo.pop {
+  animation: pop 0.18s ease-out;
+}
+
+.hud-banner {
+  white-space: pre-line;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 34%;
+  font-size: 2.6rem;
+  font-weight: 900;
+  color: #fff;
+  -webkit-text-stroke: 2px #2b2d42;
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 #2b2d42;
+  opacity: 0;
+}
+
+.hud-banner[data-tone="gold"] {
+  color: #ffd23f;
+}
+
+.hud-banner[data-tone="pink"] {
+  color: #ff8fab;
+}
+
+.hud-banner.show {
+  animation: banner 1.4s ease-out forwards;
 }
 
 .hud-hint {
-  margin-top: 24vh;
+  margin-top: 22vh !important;
   font-size: 1.3rem;
   font-weight: 800;
+}
+
+/* Red pulsing edges while the time gauge is low. */
+.danger {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 12vmin rgba(239, 71, 111, 0.85);
+  transition: opacity 0.2s;
+}
+
+.danger.active {
+  animation: danger 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes pop {
+  from { transform: scale(1.35); }
+  to { transform: scale(1); }
+}
+
+@keyframes beat {
+  50% { transform: scale(1.2); }
+}
+
+@keyframes blink {
+  to { opacity: 0.3; }
+}
+
+@keyframes banner {
+  0% { opacity: 0; transform: scale(0.4); }
+  15% { opacity: 1; transform: scale(1.12); }
+  25% { transform: scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-20px); }
+}
+
+@keyframes danger {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
 }
 
 /* ---------- Controls ---------- */
@@ -374,4 +536,148 @@ button.primary {
   inset: 40% 16px auto;
   text-align: center;
   font-weight: 800;
+}
+
+/* ---------- Title, missions, ranking, result ---------- */
+
+button.daily {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: #2b2d42;
+  color: #ffd23f;
+  box-shadow: 0 4px 0 #11121c;
+}
+
+button.daily small {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #fffaf0;
+}
+
+.badge {
+  font-size: 0.75rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ef476f;
+  color: #fff;
+}
+
+.chip {
+  align-self: center;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: #2b2d42;
+  color: #ffd23f;
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+.tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.tabs button {
+  flex: 1;
+  padding: 8px;
+  background: #f1ece0;
+  box-shadow: none;
+}
+
+.tabs button.active {
+  background: #ffd23f;
+}
+
+.missions li {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 3px solid #2b2d42;
+  border-radius: 12px;
+  background: #fff;
+  text-align: left;
+}
+
+.missions li.done {
+  background: #e3f6e5;
+}
+
+.mission-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mission-title {
+  font-weight: 800;
+}
+
+.mission-reward {
+  flex: none;
+  font-weight: 800;
+  color: #b07d00;
+}
+
+.missions li.done .mission-reward {
+  color: #2f9e44;
+}
+
+.mission-count {
+  font-size: 0.8rem;
+  color: #5c5f77;
+  text-align: right;
+}
+
+.progress {
+  height: 10px;
+  border: 2px solid #2b2d42;
+  border-radius: 6px;
+  background: #f1ece0;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  transform-origin: left center;
+  background: #4cc95a;
+}
+
+.character-name {
+  font-weight: 800;
+}
+
+.rewards,
+.notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rewards li {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fff3c4;
+  font-weight: 800;
+}
+
+.notes li {
+  font-size: 0.95rem;
+  color: #5c5f77;
+}
+
+#over-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 12px;
+}
+
+#over-stats .stat {
+  white-space: nowrap;
 }
