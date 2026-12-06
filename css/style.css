@@ -1,0 +1,377 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #8fd3ff;
+  font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  color: #2b2d42;
+  word-break: keep-all;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+}
+
+#stage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.sprite {
+  display: inline-block;
+  flex: none;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+button {
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  border: 3px solid #2b2d42;
+  border-radius: 12px;
+  background: #fff;
+  padding: 10px 14px;
+  cursor: pointer;
+  box-shadow: 0 4px 0 #2b2d42;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #2b2d42;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.primary {
+  background: #ffd23f;
+  font-size: 1.25rem;
+  padding: 14px;
+}
+
+/* ---------- HUD ---------- */
+
+#hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  padding: calc(env(safe-area-inset-top) + 12px) 16px 0;
+  text-align: center;
+}
+
+.gauge {
+  height: 18px;
+  max-width: 420px;
+  margin: 0 auto;
+  border: 3px solid #2b2d42;
+  border-radius: 10px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.gauge-fill {
+  height: 100%;
+  transform-origin: left center;
+  background: #4cc95a;
+}
+
+.gauge-fill[data-level="mid"] {
+  background: #ffb627;
+}
+
+.gauge-fill[data-level="low"] {
+  background: #ef476f;
+}
+
+.hud-score {
+  margin-top: 8px;
+  font-size: 3.5rem;
+  font-weight: 900;
+  color: #fff;
+  -webkit-text-stroke: 2px #2b2d42;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 #2b2d42;
+}
+
+.hud-coins {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
+.hud-hint {
+  margin-top: 24vh;
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
+/* ---------- Controls ---------- */
+
+#controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  gap: 12px;
+  padding: 0 12px calc(env(safe-area-inset-bottom) + 12px);
+}
+
+.control {
+  flex: 1;
+  height: min(22vh, 150px);
+  font-size: 1.4rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  touch-action: none;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+#btn-climb {
+  background: rgba(255, 210, 63, 0.9);
+}
+
+.control small {
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.6;
+}
+
+/* Mouse/keyboard devices mostly use keys, so the buttons can cover less of the stairs. */
+@media (pointer: fine) {
+  .control {
+    height: 88px;
+  }
+}
+
+/* ---------- Screens ---------- */
+
+.screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(43, 45, 66, 0.25);
+}
+
+.screen.locked {
+  pointer-events: none;
+}
+
+.card {
+  width: min(420px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 3px solid #2b2d42;
+  border-radius: 18px;
+  background: #fffaf0;
+  box-shadow: 0 6px 0 #2b2d42;
+  text-align: center;
+}
+
+.card h2,
+.card p {
+  margin: 0;
+}
+
+.logo {
+  margin: 0;
+  font-size: 2.6rem;
+  font-weight: 900;
+  color: #ffd23f;
+  -webkit-text-stroke: 2px #2b2d42;
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 #2b2d42;
+}
+
+.player-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.player-name {
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+
+.button-row {
+  display: flex;
+  gap: 8px;
+}
+
+.button-row button {
+  flex: 1;
+  padding: 10px 4px;
+}
+
+.help,
+.muted {
+  font-size: 0.9rem;
+  color: #5c5f77;
+  line-height: 1.5;
+}
+
+.error {
+  color: #d62246;
+  font-weight: 700;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.list li.current .list-main,
+.ranking li.current {
+  background: #fff3c4;
+}
+
+.list-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+
+.list-name {
+  flex: 1;
+  text-align: left;
+  font-weight: 800;
+}
+
+.list-value {
+  font-weight: 700;
+  color: #5c5f77;
+}
+
+.list-remove {
+  padding: 10px;
+  background: #ffe1e8;
+}
+
+.ranking li {
+  padding: 8px 12px;
+  border: 3px solid #2b2d42;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.rank {
+  width: 1.8em;
+  font-size: 1.2rem;
+  font-weight: 900;
+}
+
+.add-form {
+  display: flex;
+  gap: 8px;
+}
+
+.add-form input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 1.1rem;
+  padding: 10px;
+  border: 3px solid #2b2d42;
+  border-radius: 12px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.character-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 10px;
+}
+
+.character-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 4px;
+}
+
+.character-card.selected {
+  background: #fff3c4;
+  opacity: 1;
+}
+
+.character-card.locked .sprite {
+  filter: grayscale(1) brightness(0.6);
+}
+
+.character-status {
+  font-size: 0.85rem;
+  color: #5c5f77;
+}
+
+.big-score {
+  font-size: 2rem;
+  font-weight: 800;
+}
+
+.big-score span {
+  font-size: 4rem;
+  font-weight: 900;
+}
+
+.record {
+  font-size: 1.4rem;
+  font-weight: 900;
+  color: #ef476f;
+}
+
+.load-error {
+  position: absolute;
+  inset: 40% 16px auto;
+  text-align: center;
+  font-weight: 800;
+}
