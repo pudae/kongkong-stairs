@@ -5,7 +5,7 @@ import { buildCharacterArt } from './character-art.js';
 import { DEFAULT_CHARACTER_ID, abilityFor } from './characters.js';
 import { Game, REVIVE_COST, REVIVE_SECONDS, WEEKLY_RULES, canRevive } from './game.js';
 import { bindInput } from './input.js';
-import { Profiles, dailyBestOf, weeklyBestOf } from './profiles.js';
+import { Profiles, dailyBestOf, ghostFor, weeklyBestOf } from './profiles.js';
 import { createSeededRandom } from './random.js';
 import { Renderer } from './renderer.js';
 import { THEME_FLOORS, THEMES, themeIndexAt } from './themes.js';
@@ -84,7 +84,7 @@ async function main() {
     const seed = mode === 'daily' ? `daily:${date}` : mode === 'weekly' ? `weekly:${week}` : `free:${Math.random()}`;
     const ability = abilityFor(profiles.current?.selected ?? DEFAULT_CHARACTER_ID, mode);
     const rule = mode === 'weekly' ? WEEKLY_RULES[weekNumber(week) % 3] : null;
-    const ghost = profiles.current?.ghosts?.[mode]?.deltas ?? null;
+    const ghost = ghostFor(profiles.current, mode, date, week)?.deltas ?? null;
     const seeded = mode === 'daily' || mode === 'weekly';
     game = new Game(seeded ? createSeededRandom(seed) : Math.random, seed, ability, { rule, ghost });
     run = { mode, date, week, flags: recordFlags(profiles, mode, date, week), overtaken: [] };
@@ -230,7 +230,7 @@ async function main() {
     sfx.fail();
     const result = profiles.recordRun(
       {
-        mode: run.mode, week: run.week, deltas: game.floorDeltas, score: game.score, coins: game.coins, maxCombo: game.maxCombo, fevers: game.fevers,
+        mode: run.mode, week: run.week, deltas: game.floorDeltas, score: game.score, coins: game.coins, bonusCoins: game.abilityCoins, maxCombo: game.maxCombo, fevers: game.fevers,
         rocketsUsed: game.rocketsUsed, nearMisses: game.nearMisses, bossClears: game.bossClears,
       },
       run.date,
@@ -247,6 +247,7 @@ async function main() {
       newWeeklyBest: result.newWeeklyBest,
       ruleTitle: game.rule?.title ?? null,
       coinsEarned: game.coins,
+      bonusCoins: game.abilityCoins,
       overtaken: run.overtaken,
       missionsDone: result.missionsDone,
       achievementsDone: result.achievementsDone,

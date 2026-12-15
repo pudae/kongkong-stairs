@@ -14,7 +14,7 @@ import { floorRandom, xr } from './random.js';
 const LOOKAHEAD = 40;
 const GAUGE_GAIN_PER_STEP = 0.06;
 const GAUGE_BONUS_GAIN_PER_STEP = 0.07; // gaugeBonus ability
-const COIN_BONUS_RATE = 0.1; // coinBonus ability: +10% of the run's coins, rounded down, at game over
+const COIN_BONUS_RATE = 0.1; // coinBonus ability: +10% of the run's coins, rounded down, computed at game over
 const BASE_DRAIN = 0.12;
 const EXTRA_DRAIN = 0.43;
 const DRAIN_GROWTH_STEPS = 350;
@@ -121,7 +121,7 @@ export class Game {
     this.seed = seed;
     this.ability = ability;
     this.gaugeGain = ability === 'gaugeBonus' ? GAUGE_BONUS_GAIN_PER_STEP : GAUGE_GAIN_PER_STEP;
-    this.abilityCoins = 0; // coinBonus coins added at game over
+    this.abilityCoins = 0; // coinBonus coins, computed at game over; kept out of this.coins (paid to the wallet separately)
     this.stairs = [{ col: 0, item: null, extra: null, special: null }];
     this.direction = random() < 0.5 ? -1 : 1;
     this.segment = null;
@@ -178,8 +178,7 @@ export class Game {
   revive() {
     if (this.state !== 'over' || this.revived) return null;
     this.revived = true;
-    this.coins -= this.abilityCoins; // coinBonus is applied again on the final game over
-    this.abilityCoins = 0;
+    this.abilityCoins = 0; // coinBonus is computed again on the final game over
     this.state = 'playing';
     this.overReason = null;
     this.stairs[this.step].special = null; // a crumbled stair is restored
@@ -468,7 +467,6 @@ export class Game {
     this.bossLeft = 0; // no boss reward after game over
     if (this.ability === 'coinBonus') {
       this.abilityCoins = Math.floor(this.coins * COIN_BONUS_RATE);
-      this.coins += this.abilityCoins;
     }
   }
 

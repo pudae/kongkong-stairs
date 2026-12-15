@@ -39,9 +39,30 @@ function normalizeGhosts(raw) {
     if (!ghost.deltas.every((d) => Number.isInteger(d) && d >= 0)) continue;
     const best = toCount(ghost.best);
     if (best <= 0) continue;
-    ghosts[mode] = { best, deltas: ghost.deltas.slice() };
+    const pattern = GHOST_KEY_PATTERNS[mode];
+    if (pattern) {
+      if (typeof ghost.key !== 'string' || !pattern.test(ghost.key)) continue;
+      ghosts[mode] = { key: ghost.key, best, deltas: ghost.deltas.slice() };
+    } else {
+      ghosts[mode] = { best, deltas: ghost.deltas.slice() };
+    }
   }
   return ghosts;
+}
+
+// daily/weekly ghosts belong to one date / ISO week ("YYYY-MM-DD" / "YYYY-Www"); free has no key.
+const GHOST_KEY_PATTERNS = { daily: DATE_PATTERN, weekly: WEEK_PATTERN };
+
+function ghostKeyOf(mode, date, week) {
+  return mode === 'daily' ? date : mode === 'weekly' ? week : null;
+}
+
+// The saved ghost for this mode, or null when it belongs to another date/week.
+export function ghostFor(player, mode, date, week) {
+  const ghost = player?.ghosts?.[mode];
+  if (!ghost) return null;
+  if (GHOST_KEY_PATTERNS[mode] && ghost.key !== ghostKeyOf(mode, date, week)) return null;
+  return ghost;
 }
 
 function emptyStats() {
@@ -182,6 +203,7 @@ export class Profiles {
   }
 
   // Applies a finished run to the current player: records, coins, stats, missions, achievements.
+  // run.bonusCoins (coinBonus ability) goes to the wallet and lifetimeCoins, not to run-coins missions.
   // A weekly run also carries run.week ("YYYY-Www"); run.deltas (ghost floor times) is optional.
   recordRun(run, date) {
     const player = this.#requireCurrent();
@@ -196,10 +218,13 @@ export class Profiles {
     if (isWeekly) player.weekly = { key: run.week, best: Math.max(previousWeeklyBest, run.score) };
 
     // Ghost: only a new best for this mode replaces the saved one.
-    const ghost = player.ghosts[run.mode];
+    // daily/weekly: a ghost from another date/week is ignored, so the first run of a new one is saved.
+    const ghost = ghostFor(player, run.mode, date, run.week);
     let newGhost = false;
     if (Array.isArray(run.deltas) && run.deltas.length > 0 && run.score > (ghost?.best ?? 0)) {
-      player.ghosts[run.mode] = { best: run.score, deltas: run.deltas.slice(0, GHOST_MAX_FLOORS).map((d) => Math.max(0, Math.round(d))) };
+      const key = ghostKeyOf(run.mode, date, run.week);
+      const deltas = run.deltas.slice(0, GHOST_MAX_FLOORS).map((d) => Math.max(0, Math.round(d)));
+      player.ghosts[run.mode] = key ? { key, best: run.score, deltas } : { best: run.score, deltas };
       newGhost = true;
     }
 
@@ -207,7 +232,8 @@ export class Profiles {
     stats.runs += 1;
     if (isDaily) stats.dailyRuns += 1;
     if (isWeekly) stats.weeklyRuns += 1;
-    stats.lifetimeCoins += run.coins;
+    const bonusCoins = toCount(run.bonusCoins);
+    stats.lifetimeCoins += run.coins + bonusCoins;
     stats.bestCombo = Math.max(stats.bestCombo, run.maxCombo);
     stats.fevers += run.fevers;
     stats.rocketsUsed += toCount(run.rocketsUsed);
@@ -225,7 +251,7 @@ export class Profiles {
     player.owned = sortedCharacterIds(new Set([...player.owned, ...unlockedCharacters.map((c) => c.id)]));
 
     const rewardCoins = [...missionResult.completed, ...achievementsDone].reduce((sum, item) => sum + item.reward, 0);
-    player.coins += run.coins + rewardCoins;
+    player.coins += run.coins + bonusCoins + rewardCoins;
     this.#save();
 
     return {

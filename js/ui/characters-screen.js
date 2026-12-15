@@ -32,8 +32,8 @@ export class CharactersScreen {
         element('span', 'character-status', status),
       );
       if (character.ability) {
-        const ability = element('span', 'character-ability', `능력: ${ABILITIES[character.ability].title}`);
-        ability.title = '오늘의 계단·주간 챌린지에서는 꺼져요.';
+        const ability = element('span', 'character-ability', ABILITIES[character.ability].title);
+        ability.title = `능력: ${ABILITIES[character.ability].title} (오늘의 계단·주간 챌린지에서는 꺼져요.)`;
         card.append(ability);
       }
       card.disabled = selected || (!owned && (Boolean(character.achievement) || player.coins < character.cost));

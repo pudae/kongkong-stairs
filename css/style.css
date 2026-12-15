@@ -489,7 +489,7 @@ button.primary {
 
 .character-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
   gap: 10px;
 }
 
@@ -516,6 +516,11 @@ button.primary {
 }
 
 .character-ability {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.02em;
   font-size: 0.75rem;
   font-weight: 700;
   color: #b7791f;

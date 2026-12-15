@@ -43,10 +43,7 @@ export const MISSION_POOL_V2_DATE = '2027-01-01';
 const MISSION_POOL_V2 = [
   ...MISSION_POOL_V1,
   { kind: 'run-rockets', target: 1, reward: 15 },
-  { kind: 'run-rockets', target: 2, reward: 30 },
   { kind: 'run-bosses', target: 1, reward: 20 },
-  { kind: 'run-bosses', target: 2, reward: 40 },
-  { kind: 'run-near-misses', target: 1, reward: 10 },
   { kind: 'run-near-misses', target: 3, reward: 20 },
 ];
 
