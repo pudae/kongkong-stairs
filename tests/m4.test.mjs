@@ -45,7 +45,7 @@ test('abilityFor: on in free mode, off (null) in daily and weekly for all three 
 test('main.js passes abilityFor(selected, mode) into new Game', () => {
   const src = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../js/main.js'), 'utf8');
   assert.match(src, /abilityFor\([^)]*,\s*mode\)/);
-  assert.match(src, /new Game\([^;]*,\s*ability\)/);
+  assert.match(src, /new Game\([^;]*,\s*ability\s*[,)]/); // M5 adds a 4th argument { rule, ghost }
 });
 
 // ---- startShield ----
@@ -80,7 +80,7 @@ test('gaugeBonus: +0.07 gauge per floor instead of 0.06', () => {
 
 // ---- coinBonus ----
 
-test('coinBonus: at game over adds floor(10%) of the run coins once (19 -> +1, 9 -> +0)', () => {
+test('coinBonus: at game over computes floor(10%) of the run coins as abilityCoins, kept out of game.coins (#21)', () => {
   for (const [coins, bonus] of [[19, 1], [9, 0], [10, 1], [0, 0], [123, 12]]) {
     const g = newGame('coinBonus');
     step(g);
@@ -88,7 +88,7 @@ test('coinBonus: at game over adds floor(10%) of the run coins once (19 -> +1, 9
     endByFall(g);
     assert.equal(g.state, 'over');
     assert.equal(g.abilityCoins, bonus, `coins ${coins}`);
-    assert.equal(g.coins, coins + bonus);
+    assert.equal(g.coins, coins, 'bonus is not added to game.coins');
   }
 });
 
@@ -99,10 +99,12 @@ test('coinBonus: also on timeout; nothing added before game over; no bonus witho
   g.update(0.01);
   assert.equal(g.coins, 30);
   g.gauge = 0.0001;
+  assert.equal(g.abilityCoins, 0);
   assert.equal(g.update(1).type, 'timeout');
-  assert.equal(g.coins, 33);
+  assert.equal(g.coins, 30);
+  assert.equal(g.abilityCoins, 3);
   g.update(1);
-  assert.equal(g.coins, 33, 'not added twice');
+  assert.equal(g.abilityCoins, 3, 'not computed twice');
 
   const p = newGame();
   step(p);
@@ -138,21 +140,23 @@ const days = (from, count) => Array.from({ length: count }, (_, i) =>
 
 const V1_IDS = ['run-floors-50', 'run-floors-100', 'run-floors-150', 'run-coins-10', 'run-coins-20', 'run-combo-30',
   'run-combo-60', 'run-fevers-1', 'run-fevers-2', 'day-runs-3', 'day-runs-5', 'day-floors-300', 'day-floors-600', 'daily-runs-1'];
-const NEW_IDS = ['run-rockets-1', 'run-rockets-2', 'run-bosses-1', 'run-bosses-2', 'run-near-misses-1', 'run-near-misses-3'];
+const NEW_IDS = ['run-rockets-1', 'run-bosses-1', 'run-near-misses-3']; // PM #21 final
 
-test('mission pools: V1 ids unchanged; V2 = V1 + 6 new missions, V1 ids not renumbered', () => {
+test('mission pools: V1 ids unchanged; V2 = V1 + 3 new missions (#21 final), V1 ids not renumbered', () => {
   assert.equal(MISSION_POOL_V2_DATE, '2027-01-01');
   assert.deepEqual(missionPoolFor('2026-12-31').map((m) => m.id), V1_IDS);
   assert.deepEqual(missionPoolFor('2027-01-01').map((m) => m.id), [...V1_IDS, ...NEW_IDS]);
   assert.deepEqual(missionPoolFor('2027-01-01').slice(0, V1_IDS.length), missionPoolFor('2026-12-31'));
   for (const id of ['run-rockets', 'run-bosses', 'run-near-misses']) assert.ok(MISSION_KIND_IDS.includes(id));
+  const rewards = Object.fromEntries(missionPoolFor('2027-01-01').slice(V1_IDS.length).map((m) => [m.id, m.reward]));
+  assert.deepEqual(rewards, { 'run-rockets-1': 15, 'run-bosses-1': 20, 'run-near-misses-3': 20 });
 });
 
 test('2026 daily missions use only V1 (365 days, snapshot of a few dates); 2027 uses V2', () => {
   for (const d of days('2026-01-01', 365)) {
     for (const m of dailyMissions(d)) assert.ok(V1_IDS.includes(m.id), `${d} ${m.id}`);
   }
-  assert.deepEqual(dailyMissions('2027-01-01').map((m) => m.id), ['run-fevers-1', 'day-runs-3', 'run-near-misses-1']);
+  assert.deepEqual(dailyMissions('2027-01-01').map((m) => m.id), ['run-rockets-1', 'run-floors-50', 'run-fevers-1']);
   const newKindDays = days('2027-01-01', 365).filter((d) => dailyMissions(d).some((m) => NEW_IDS.includes(m.id)));
   assert.ok(newKindDays.length > 0);
 });
@@ -163,10 +167,13 @@ test('2026 daily missions equal the pre-M4 (10d7baa) selection: pinned dates', (
 });
 
 test('new mission kinds: per-run max of rocketsUsed / bossClears / nearMisses', () => {
-  const date = days('2027-01-01', 365).find((d) => dailyMissions(d).some((m) => m.id === 'run-near-misses-1'));
-  let state = applyRunToMissions(null, { mode: 'free', score: 10, coins: 0, maxCombo: 1, fevers: 0, nearMisses: 1 }, date);
-  assert.ok(state.state.done.includes('run-near-misses-1'));
-  assert.equal(state.state.values['run-near-misses'], 1);
+  const date = days('2027-01-01', 365).find((d) => dailyMissions(d).some((m) => m.id === 'run-near-misses-3'));
+  let state = applyRunToMissions(null, { mode: 'free', score: 10, coins: 0, maxCombo: 1, fevers: 0, nearMisses: 2 }, date);
+  assert.ok(!state.state.done.includes('run-near-misses-3'));
+  state = applyRunToMissions(state.state, { mode: 'free', score: 10, coins: 0, maxCombo: 1, fevers: 0, nearMisses: 1 }, date);
+  assert.equal(state.state.values['run-near-misses'], 2, 'max per run, not a sum');
+  state = applyRunToMissions(state.state, { mode: 'free', score: 10, coins: 0, maxCombo: 1, fevers: 0, nearMisses: 3 }, date);
+  assert.ok(state.state.done.includes('run-near-misses-3'));
 });
 
 // ---- achievements ----
@@ -189,17 +196,18 @@ test('normalizePlayer keeps new achievement ids and new mission kinds; ability i
   const p = normalizePlayer({
     id: 'x', name: 'a', owned: ['shadow'], selected: 'shadow',
     achievements: ['boss-1', 'rockets-10', 'near-misses-10', 'weekly-1', 'bogus'],
-    missions: { date: '2027-01-01', values: { 'run-near-misses': 2, 'run-rockets': '1', 'run-bosses': -4, bogus: 1 }, done: ['run-near-misses-1', 'run-rockets-1'] },
+    missions: { date: '2027-01-01', values: { 'run-near-misses': 2, 'run-rockets': '1', 'run-bosses': -4, bogus: 1 }, done: ['run-near-misses-3', 'run-rockets-1', 'run-near-misses-1'] },
     stats: { rocketsUsed: 3, nearMisses: 4, bossClears: 1 },
   });
   assert.deepEqual(p.achievements, ['boss-1', 'rockets-10', 'near-misses-10', 'weekly-1']);
   assert.deepEqual(p.missions.values, { 'run-rockets': 0, 'run-bosses': 0, 'run-near-misses': 2 });
-  assert.deepEqual(p.missions.done, ['run-near-misses-1']);
+  assert.deepEqual(p.missions.done, ['run-rockets-1']); // 2027-01-01 = rockets-1, floors-50, fevers-1; removed id dropped
   assert.equal(p.stats.rocketsUsed, 3);
   assert.equal(p.stats.nearMisses, 4);
   assert.equal(p.stats.bossClears, 1);
   assert.ok(!('ability' in p));
-  assert.ok(!('weeklyRuns' in p.stats));
+  assert.equal(p.stats.weeklyRuns, 0);
+  assert.equal(p.stats.revives, 0);
 });
 
 test('normalizePlayer: 2026 saved mission progress keeps its V1 ids', () => {
@@ -209,7 +217,7 @@ test('normalizePlayer: 2026 saved mission progress keeps its V1 ids', () => {
   assert.deepEqual(p.missions.done, ids);
 });
 
-test('recordRun with coinBonus coins: lifetimeCoins and coins include the bonus', () => {
+test('recordRun with coinBonus: bonus goes to wallet and lifetimeCoins via bonusCoins (#21)', () => {
   const s = new MemoryStorage();
   const pr = new Profiles(s);
   pr.add('a');
@@ -217,6 +225,7 @@ test('recordRun with coinBonus coins: lifetimeCoins and coins include the bonus'
   step(g);
   g.coins = 19;
   endByFall(g);
-  pr.recordRun({ mode: 'free', score: g.score, coins: g.coins, maxCombo: g.maxCombo, fevers: g.fevers }, '2026-12-15');
+  const r = pr.recordRun({ mode: 'free', score: g.score, coins: g.coins, bonusCoins: g.abilityCoins, maxCombo: g.maxCombo, fevers: g.fevers }, '2026-12-15');
   assert.equal(pr.current.stats.lifetimeCoins, 20);
+  assert.equal(pr.current.coins, 20 + r.rewardCoins);
 });
