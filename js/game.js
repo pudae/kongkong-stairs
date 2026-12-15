@@ -49,11 +49,11 @@ const SPECIAL_MIN_STEP = 50;
 const GOLD_CHANCE = 0.03;
 const CRUMBLE_CHANCE = 0.04;
 const GOLD_COIN_MULTIPLIER = 3;
-const CRUMBLE_SECONDS = 0.8;
+export const CRUMBLE_SECONDS = 0.8;
 
 // M3 boss floors: every BOSS_FLOORS-th floor doubles the gauge drain for BOSS_SECONDS.
 const BOSS_FLOORS = 100;
-const BOSS_SECONDS = 10;
+export const BOSS_SECONDS = 10;
 const BOSS_DRAIN_MULTIPLIER = 2;
 const BOSS_CLEAR_COINS = 10;
 const TIMER_EPSILON = 1e-9; // float leftovers from summing frame times count as 0
@@ -340,7 +340,10 @@ export class Game {
       if (stair.item !== 'coin' && stair.item !== 'gem') continue;
       const item = stair.item;
       stair.item = null;
-      const coinsGained = this.#coinValue(item);
+      // Same reward as stepping on it: a gold stair's x3 applies to its coin/gem here too.
+      const gold = stair.special === 'gold';
+      if (gold) stair.special = null; // paid out once
+      const coinsGained = this.#coinValue(item) * (gold ? GOLD_COIN_MULTIPLIER : 1);
       this.coins += coinsGained;
       this.pending.push({ type: 'magnetPickup', index: i, item, coinsGained });
     }

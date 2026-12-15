@@ -3,6 +3,7 @@
 import { SHEETS, TILE, tileRect } from './assets.js';
 import { Background } from './background.js';
 import { THEMES, themeIndexAt } from './themes.js';
+import { CRUMBLE_SECONDS, BOSS_SECONDS } from './game.js';
 
 // World units are source-art pixels. Stair i's top edge is at y = -i * STEP_Y.
 // STEP_X equals the stair width so straight runs never overlap the character, and
@@ -339,7 +340,7 @@ export class Renderer {
     } else if (special === 'crumble') {
       const active = game.crumbleLeft > 0 && game.step === index;
       const dx = active ? Math.round((Math.random() * 2 - 1) * 1.5) : 0;
-      ctx.globalAlpha = active ? 0.5 + 0.4 * (1 - game.crumbleLeft / 0.8) : 0.35;
+      ctx.globalAlpha = active ? 0.5 + 0.4 * (1 - game.crumbleLeft / CRUMBLE_SECONDS) : 0.35;
       ctx.fillStyle = '#5d4037';
       ctx.fillRect(left + dx, y, STAIR_WIDTH, h);
       ctx.globalAlpha = 1;
@@ -359,6 +360,20 @@ export class Renderer {
     ctx.restore();
   }
 
+  // Bottom of the DOM HUD's coin/heart row and combo, in canvas pixels.
+  #hudBottom() {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = this.canvas.height / (rect.height || 1);
+    let bottom = 0;
+    for (const id of ['hud-coins', 'hud-shield', 'hud-combo']) {
+      const el = document.getElementById(id);
+      if (!el || el.hidden) continue;
+      const box = (el.closest('.hud-row') ?? el).getBoundingClientRect();
+      if (box.height > 0) bottom = Math.max(bottom, box.bottom - rect.top);
+    }
+    return (bottom || rect.height * 0.16) * dpr;
+  }
+
   // Boss floor: pulsing red edges and a countdown bar at the top of the screen.
   #drawBoss(game) {
     const { ctx, canvas } = this;
@@ -372,12 +387,13 @@ export class Renderer {
     ctx.fillRect(canvas.width - edge, 0, edge, canvas.height);
     const barW = canvas.width * 0.6;
     const barX = (canvas.width - barW) / 2;
-    const barY = canvas.height * 0.16;
     const barH = 4 * unit;
+    // Below the HUD's coin/heart row (and combo), leaving room for the BOSS label above the bar.
+    const barY = this.#hudBottom() + 14 * unit;
     ctx.fillStyle = 'rgba(43, 45, 66, 0.8)';
     ctx.fillRect(barX, barY, barW, barH);
     ctx.fillStyle = '#e63946';
-    ctx.fillRect(barX, barY, barW * (game.bossLeft / 10), barH);
+    ctx.fillRect(barX, barY, barW * (game.bossLeft / BOSS_SECONDS), barH);
     ctx.setTransform(unit, 0, 0, unit, 0, 0);
     this.#label(`BOSS ${game.bossLeft.toFixed(1)}`, canvas.width / 2 / unit, barY / unit - 1, '#e63946', 9);
     ctx.restore();
