@@ -59,6 +59,17 @@ async function main() {
   let game = new Game(Math.random); // also drawn behind the menus
   let run = null; // { mode, date, flags, overtaken } while a run is played
   let heartbeatTimer = 0;
+  let paused = false;
+  let resumed = false; // the first frame after resuming starts from dt 0
+  const pauseButton = document.getElementById('btn-pause');
+  const pauseOverlay = document.getElementById('pause-overlay');
+
+  const setPaused = (value) => {
+    if (value && session !== 'playing') return;
+    if (!value && paused) resumed = true;
+    paused = value;
+    pauseOverlay.hidden = !paused;
+  };
 
   const showMenuStage = () => {
     game = new Game(Math.random);
@@ -72,7 +83,9 @@ async function main() {
     run = { mode, date, flags: recordFlags(profiles, mode, date), overtaken: [] };
     renderer.reset(game, run.flags);
     session = 'playing';
+    setPaused(false);
     heartbeatTimer = 0;
+    run.firstRecord = profiles.current.best <= 0; // previous best 0: 「첫 기록!」 at floor 1, once
     ui.showGame(mode);
     ui.hud.update(game);
   };
@@ -111,6 +124,10 @@ async function main() {
       if (lines.length === 1) tone = 'pink';
       sfx.overtake();
     }
+    if (run.firstRecord && floor === 1) {
+      run.firstRecord = false; // once per run
+      lines.push('첫 기록!');
+    }
     if (lines.length > 0) ui.hud.showBanner(lines.join('\n'), tone);
   };
 
@@ -147,7 +164,7 @@ async function main() {
     turnButton: document.getElementById('btn-turn'),
     climbButton: document.getElementById('btn-climb'),
     onAction: (action) => {
-      if (session !== 'playing') return;
+      if (session !== 'playing' || paused) return;
       sfx.unlock();
       const event = action === 'turn' ? game.turn() : game.climb();
       if (!event) return;
@@ -169,15 +186,40 @@ async function main() {
       }
       ui.hud.update(game);
     },
-    onConfirm: () => ui.confirm(),
+    onConfirm: () => {
+      if (paused) setPaused(false);
+      else ui.confirm();
+    },
+    onPause: () => {
+      if (paused) setPaused(false);
+      else if (session === 'playing') setPaused(true);
+    },
+  });
+
+  pauseButton.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    setPaused(!paused);
+  });
+  document.getElementById('btn-resume').addEventListener('click', () => setPaused(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && session === 'playing') setPaused(true);
   });
 
   window.addEventListener('resize', () => renderer.resize());
 
   let lastTime = performance.now();
   const frame = (now) => {
-    const dt = Math.min(MAX_FRAME_SECONDS, (now - lastTime) / 1000);
+    let dt = Math.min(MAX_FRAME_SECONDS, (now - lastTime) / 1000);
     lastTime = now;
+    if (paused) {
+      // Stopped: no game update, no animation; only resume input is handled.
+      requestAnimationFrame(frame);
+      return;
+    }
+    if (resumed) {
+      resumed = false;
+      dt = 0;
+    }
     if (session === 'playing') {
       const event = game.update(dt);
       if (event?.type === 'timeout') {

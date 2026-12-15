@@ -7,11 +7,14 @@ const ACTION_KEYS = {
   KeyX: 'climb',
 };
 
-export function bindInput({ turnButton, climbButton, onAction, onConfirm }) {
+export function bindInput({ turnButton, climbButton, onAction, onConfirm, onPause }) {
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.target instanceof HTMLInputElement) return;
     const action = ACTION_KEYS[event.code];
-    if (action) {
+    if (event.code === 'KeyP' || event.code === 'Escape') {
+      event.preventDefault();
+      onPause();
+    } else if (action) {
       event.preventDefault();
       onAction(action);
     } else if ((event.code === 'Enter' || event.code === 'Space') && !(event.target instanceof HTMLButtonElement)) {

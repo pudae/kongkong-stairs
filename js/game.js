@@ -22,6 +22,7 @@ const FEVER_COIN_MULTIPLIER = 2;
 const ITEM_COINS = { coin: 1, gem: 10 };
 const HEART_CHANCE = 0.008;
 const HEART_MIN_STEP = 30;
+const HEART_DUPLICATE_COINS = 3; // picking up a heart while already holding one
 const GEM_CHANCE = 0.006;
 const COIN_CHANCE = 0.12;
 
@@ -87,12 +88,13 @@ export class Game {
     if (this.state !== 'playing') return null;
     this.elapsed += dt;
     if (this.combo > 0 && this.elapsed - this.lastStepAt > COMBO_WINDOW_SECONDS) this.#breakCombo();
-    if (this.inFever) {
-      this.feverLeft = Math.max(0, this.feverLeft - dt);
-      return this.inFever ? null : { type: 'feverEnd' };
-    }
-    this.gauge -= drainPerSecond(this.step) * dt;
-    if (this.gauge > 0) return null;
+    // 1) timers
+    const wasInFever = this.inFever;
+    if (wasInFever) this.feverLeft = Math.max(0, this.feverLeft - dt);
+    // 2) a fever only skips the gauge drain
+    if (!wasInFever) this.gauge -= drainPerSecond(this.step) * dt;
+    // 3) gauge
+    if (this.gauge > 0) return wasInFever && !this.inFever ? { type: 'feverEnd' } : null;
     this.gauge = 0;
     this.#end('timeout');
     return { type: 'timeout' };
@@ -136,7 +138,11 @@ export class Game {
     if (item) {
       next.item = null;
       if (item === 'heart') {
-        this.shield = true;
+        if (this.shield) {
+          coinsGained = HEART_DUPLICATE_COINS;
+          this.coins += coinsGained;
+        }
+        this.shield = true; // at most one heart
       } else {
         coinsGained = ITEM_COINS[item] * (this.inFever ? FEVER_COIN_MULTIPLIER : 1);
         this.coins += coinsGained;
