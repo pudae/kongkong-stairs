@@ -14,7 +14,7 @@ import {
 const STORAGE_KEY = 'kongkong-stairs:v1';
 const MAX_NAME_LENGTH = 10;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const STAT_KEYS = ['runs', 'dailyRuns', 'lifetimeCoins', 'bestCombo', 'fevers'];
+const STAT_KEYS = ['runs', 'dailyRuns', 'lifetimeCoins', 'bestCombo', 'fevers', 'rocketsUsed', 'nearMisses'];
 
 function newId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -169,6 +169,8 @@ export class Profiles {
     stats.lifetimeCoins += run.coins;
     stats.bestCombo = Math.max(stats.bestCombo, run.maxCombo);
     stats.fevers += run.fevers;
+    stats.rocketsUsed += toCount(run.rocketsUsed);
+    stats.nearMisses += toCount(run.nearMisses);
 
     const missionResult = applyRunToMissions(player.missions, run, date);
     player.missions = missionResult.state;
