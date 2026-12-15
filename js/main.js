@@ -1,11 +1,11 @@
 import { loadSheetImages } from './assets.js';
 import { Sfx } from './audio.js';
-import { todayKey } from './calendar.js';
+import { todayKey, weekKey, weekNumber } from './calendar.js';
 import { buildCharacterArt } from './character-art.js';
 import { DEFAULT_CHARACTER_ID, abilityFor } from './characters.js';
-import { Game } from './game.js';
+import { Game, REVIVE_COST, REVIVE_SECONDS, WEEKLY_RULES, canRevive } from './game.js';
 import { bindInput } from './input.js';
-import { Profiles, dailyBestOf } from './profiles.js';
+import { Profiles, dailyBestOf, weeklyBestOf } from './profiles.js';
 import { createSeededRandom } from './random.js';
 import { Renderer } from './renderer.js';
 import { THEME_FLOORS, THEMES, themeIndexAt } from './themes.js';
@@ -30,11 +30,11 @@ function browserStorage() {
 
 // Record markers for one run: the current player's record and everyone else's on this device.
 // Players with the same record share one flag.
-function recordFlags(profiles, mode, date) {
+function recordFlags(profiles, mode, date, week) {
   const me = profiles.current;
   const byHeight = new Map();
   for (const player of profiles.players) {
-    const height = mode === 'daily' ? dailyBestOf(player, date) : player.best;
+    const height = mode === 'daily' ? dailyBestOf(player, date) : mode === 'weekly' ? weeklyBestOf(player, week) : player.best;
     if (height <= 0) continue;
     const flag = byHeight.get(height) ?? { height, own: false, others: [], passed: false };
     if (player.id === me.id) flag.own = true;
@@ -55,7 +55,8 @@ async function main() {
   const renderer = new Renderer(canvas, images, art);
   const sfx = new Sfx();
 
-  let session = 'menu'; // 'menu' | 'playing' | 'ending'
+  let session = 'menu'; // 'menu' | 'playing' | 'reviving' | 'ending'
+  let reviveLeft = 0; // seconds left on the 「이어하기」 offer
   let game = new Game(Math.random); // also drawn behind the menus
   let run = null; // { mode, date, flags, overtaken } while a run is played
   let heartbeatTimer = 0;
@@ -79,10 +80,14 @@ async function main() {
   const startRun = (mode) => {
     sfx.unlock();
     const date = todayKey();
-    const seed = mode === 'daily' ? `daily:${date}` : `free:${Math.random()}`;
+    const week = weekKey();
+    const seed = mode === 'daily' ? `daily:${date}` : mode === 'weekly' ? `weekly:${week}` : `free:${Math.random()}`;
     const ability = abilityFor(profiles.current?.selected ?? DEFAULT_CHARACTER_ID, mode);
-    game = new Game(mode === 'daily' ? createSeededRandom(seed) : Math.random, seed, ability);
-    run = { mode, date, flags: recordFlags(profiles, mode, date), overtaken: [] };
+    const rule = mode === 'weekly' ? WEEKLY_RULES[weekNumber(week) % 3] : null;
+    const ghost = profiles.current?.ghosts?.[mode]?.deltas ?? null;
+    const seeded = mode === 'daily' || mode === 'weekly';
+    game = new Game(seeded ? createSeededRandom(seed) : Math.random, seed, ability, { rule, ghost });
+    run = { mode, date, week, flags: recordFlags(profiles, mode, date, week), overtaken: [] };
     renderer.reset(game, run.flags);
     session = 'playing';
     setPaused(false);
@@ -178,6 +183,14 @@ async function main() {
           sfx.feverStart();
           ui.hud.showBanner(`보스 층! ${event.seconds}초 버텨라`, 'pink');
           break;
+        case 'ghostPass':
+          sfx.overtake();
+          ui.hud.showBanner('고스트 추월!', 'pink');
+          break;
+        case 'revive':
+          sfx.heart();
+          ui.hud.showBanner('이어하기!', 'gold');
+          break;
         case 'bossClear':
           sfx.reward();
           ui.hud.showBanner(`보스 클리어! +${event.coinsGained}`, 'gold');
@@ -188,12 +201,36 @@ async function main() {
     }
   };
 
+  // Fall or timeout: offer 「이어하기」 once per run when allowed, otherwise end the run.
+  const onRunOver = () => {
+    if (canRevive(game, run.mode, profiles.current.coins)) {
+      session = 'reviving';
+      reviveLeft = REVIVE_SECONDS;
+      ui.hud.showRevive(REVIVE_COST, reviveLeft);
+      return;
+    }
+    finishRun();
+  };
+
+  const answerRevive = (accept) => {
+    if (session !== 'reviving') return;
+    ui.hud.hideRevive();
+    if (accept && profiles.spendRevive(REVIVE_COST)) {
+      game.revive();
+      session = 'playing';
+      handleExtraEvents();
+      ui.hud.update(game);
+      return;
+    }
+    finishRun();
+  };
+
   const finishRun = () => {
     session = 'ending';
     sfx.fail();
     const result = profiles.recordRun(
       {
-        mode: run.mode, score: game.score, coins: game.coins, maxCombo: game.maxCombo, fevers: game.fevers,
+        mode: run.mode, week: run.week, deltas: game.floorDeltas, score: game.score, coins: game.coins, maxCombo: game.maxCombo, fevers: game.fevers,
         rocketsUsed: game.rocketsUsed, nearMisses: game.nearMisses, bossClears: game.bossClears,
       },
       run.date,
@@ -206,6 +243,9 @@ async function main() {
       newBest: result.newBest,
       dailyBest: Math.max(result.previousDailyBest, game.score),
       newDailyBest: result.newDailyBest,
+      weeklyBest: Math.max(result.previousWeeklyBest, game.score),
+      newWeeklyBest: result.newWeeklyBest,
+      ruleTitle: game.rule?.title ?? null,
       coinsEarned: game.coins,
       overtaken: run.overtaken,
       missionsDone: result.missionsDone,
@@ -214,7 +254,7 @@ async function main() {
     };
     setTimeout(() => {
       session = 'menu';
-      if (result.newBest || result.newDailyBest) sfx.record();
+      if (result.newBest || result.newDailyBest || result.newWeeklyBest) sfx.record();
       else if (result.rewardCoins > 0) sfx.reward();
       ui.show('gameover', summary);
     }, GAME_OVER_DELAY_MS);
@@ -242,13 +282,14 @@ async function main() {
       } else if (event.type === 'blocked') {
         sfx.shieldBreak();
       } else if (event.type === 'fall') {
-        finishRun();
+        onRunOver();
       }
       handleExtraEvents();
       ui.hud.update(game);
     },
     onConfirm: () => {
-      if (paused) setPaused(false);
+      if (session === 'reviving') answerRevive(true);
+      else if (paused) setPaused(false);
       else ui.confirm();
     },
     onPause: () => {
@@ -262,6 +303,8 @@ async function main() {
     setPaused(!paused);
   });
   document.getElementById('btn-resume').addEventListener('click', () => setPaused(false));
+  document.getElementById('btn-revive').addEventListener('click', () => answerRevive(true));
+  document.getElementById('btn-revive-no').addEventListener('click', () => answerRevive(false));
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && session === 'playing') setPaused(true);
   });
@@ -286,7 +329,7 @@ async function main() {
       handleExtraEvents();
       if (event?.type === 'timeout' || event?.type === 'fall') {
         renderer.handle(event, game);
-        finishRun();
+        onRunOver();
       } else if (event?.type === 'feverEnd') {
         sfx.feverEnd();
       }
@@ -300,6 +343,10 @@ async function main() {
         heartbeatTimer = 0;
       }
       ui.hud.update(game);
+    } else if (session === 'reviving') {
+      reviveLeft -= dt;
+      if (reviveLeft <= 0) answerRevive(false);
+      else ui.hud.showRevive(REVIVE_COST, reviveLeft);
     }
     renderer.update(dt, game);
     renderer.draw(game, profiles.current?.selected ?? DEFAULT_CHARACTER_ID);

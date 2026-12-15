@@ -8,6 +8,7 @@
 // `random` is used only while generating stairs, so the same seeded random function always
 // produces the same stairs and items (daily stairs rely on this).
 
+import { RANKING_MODES } from './characters.js';
 import { floorRandom, xr } from './random.js';
 
 const LOOKAHEAD = 40;
@@ -68,6 +69,37 @@ const SEGMENTS = {
 };
 const PATTERN_MIN_STEP = 50; // below this only "mixed" segments appear
 
+// M5 weekly challenge rules (week number % 3). Only used in mode 'weekly'.
+export const WEEKLY_RULES = [
+  { id: 'straight', title: '직진만', segment: 'straight' },
+  { id: 'zigzag', title: '지그재그만', segment: 'zigzag' },
+  { id: 'drain', title: '시간 감소 ×1.5', drainMultiplier: 1.5 },
+];
+
+// M5 ghost: per-floor time deltas (integer ms from the previous floor), at most GHOST_MAX_FLOORS.
+export const GHOST_MAX_FLOORS = 3000;
+
+// Floor the ghost has reached after elapsedMs of play.
+export function ghostFloorAt(deltas, elapsedMs) {
+  let total = 0;
+  let floor = 0;
+  for (const delta of deltas) {
+    total += delta;
+    if (total > elapsedMs) break;
+    floor += 1;
+  }
+  return floor;
+}
+
+// M5 revive: once per run, paid from the player's saved coins, never in ranking modes.
+export const REVIVE_COST = 30;
+export const REVIVE_SECONDS = 5;
+const REVIVE_GAUGE = 0.5;
+
+export function canRevive(game, mode, walletCoins) {
+  return game.state === 'over' && !game.revived && !RANKING_MODES.includes(mode) && walletCoins >= REVIVE_COST;
+}
+
 // Gauge drained per second. Starts slow and approaches BASE_DRAIN + EXTRA_DRAIN as the score grows.
 function drainPerSecond(step) {
   return BASE_DRAIN + EXTRA_DRAIN * (1 - Math.exp(-step / DRAIN_GROWTH_STEPS));
@@ -76,8 +108,16 @@ function drainPerSecond(step) {
 export class Game {
   // seed: text for the per-floor RNG of new items; without it no new items appear.
   // ability: character ability id (see characters.js abilityFor) or null.
-  constructor(random, seed = null, ability = null) {
+  // options.rule: a WEEKLY_RULES entry (weekly mode); options.ghost: saved deltas[] to race against.
+  constructor(random, seed = null, ability = null, options = {}) {
     this.random = random;
+    this.rule = options.rule ?? null;
+    this.ghost = Array.isArray(options.ghost) && options.ghost.length > 0 ? options.ghost : null;
+    this.ghostAhead = false;
+    this.ghostPassed = false;
+    this.floorDeltas = [];
+    this.lastFloorAt = 0;
+    this.revived = false;
     this.seed = seed;
     this.ability = ability;
     this.gaugeGain = ability === 'gaugeBonus' ? GAUGE_BONUS_GAIN_PER_STEP : GAUGE_GAIN_PER_STEP;
@@ -130,6 +170,31 @@ export class Game {
     return this.step;
   }
 
+  get ghostFloor() {
+    return this.ghost ? ghostFloorAt(this.ghost, Math.round(this.elapsed * 1000)) : 0;
+  }
+
+  // Continue after a fall or timeout on the same floor (see canRevive; the caller pays the coins).
+  revive() {
+    if (this.state !== 'over' || this.revived) return null;
+    this.revived = true;
+    this.coins -= this.abilityCoins; // coinBonus is applied again on the final game over
+    this.abilityCoins = 0;
+    this.state = 'playing';
+    this.overReason = null;
+    this.stairs[this.step].special = null; // a crumbled stair is restored
+    this.crumbleLeft = 0;
+    this.facing = this.stairs[this.step + 1].col - this.stairs[this.step].col;
+    this.gauge = REVIVE_GAUGE;
+    this.nearMissArmed = false;
+    this.#breakCombo();
+    this.feverCharge = 0;
+    this.lastStepAt = this.elapsed;
+    const event = { type: 'revive', index: this.step };
+    this.pending.push(event);
+    return event;
+  }
+
   get inBoss() {
     return this.bossLeft > 0;
   }
@@ -169,8 +234,10 @@ export class Game {
     }
     // 2) a fever (or a rocket ride) only skips the gauge drain
     if (!wasInFever && !wasInRocket) {
-      this.gauge -= drainPerSecond(this.step) * dt * (wasInBoss ? BOSS_DRAIN_MULTIPLIER : 1);
+      this.gauge -= drainPerSecond(this.step) * dt * (wasInBoss ? BOSS_DRAIN_MULTIPLIER : 1)
+        * (this.rule?.drainMultiplier ?? 1);
     }
+    this.#checkGhost();
     // 3) gauge
     this.#checkNearMiss();
     if (this.gauge > 0) return wasInFever && !this.inFever ? { type: 'feverEnd' } : null;
@@ -331,6 +398,12 @@ export class Game {
   }
 
   #afterStep() {
+    if (this.floorDeltas.length < GHOST_MAX_FLOORS) {
+      const now = Math.round(this.elapsed * 1000);
+      this.floorDeltas.push(now - this.lastFloorAt);
+      this.lastFloorAt = now;
+    }
+    this.#checkGhost();
     if (this.step % BOSS_FLOORS === 0) {
       this.bossLeft = BOSS_SECONDS; // a new boss floor during a boss restarts the timer
       this.pending.push({ type: 'bossStart', floor: this.step, seconds: BOSS_SECONDS });
@@ -365,6 +438,17 @@ export class Game {
       this.nearMisses += 1;
       this.coins += NEAR_MISS_COINS;
       this.pending.push({ type: 'nearMiss', coinsGained: NEAR_MISS_COINS });
+    }
+  }
+
+  // Ghost: passing it after it was ahead shows 「추월!」 once per run.
+  #checkGhost() {
+    if (!this.ghost || this.ghostPassed || this.state === 'over') return;
+    const ghostFloor = this.ghostFloor;
+    if (ghostFloor > this.step) this.ghostAhead = true;
+    else if (this.ghostAhead && this.step > ghostFloor) {
+      this.ghostPassed = true;
+      this.pending.push({ type: 'ghostPass', floor: this.step });
     }
   }
 
@@ -406,6 +490,7 @@ export class Game {
   }
 
   #pickSegment(index) {
+    if (this.rule?.segment) return this.rule.segment; // weekly only: daily/free keep their random() order
     if (index < PATTERN_MIN_STEP) return 'mixed';
     const r = this.random();
     if (r < 0.6) return 'mixed';

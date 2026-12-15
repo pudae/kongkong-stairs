@@ -103,8 +103,8 @@ export function applyRunToMissions(state, run, date) {
   };
 }
 
-// stats: { best, runs, dailyRuns, lifetimeCoins, bestCombo, fevers, rocketsUsed, nearMisses, bossClears }
-// weeklyRuns arrives with the weekly mode (M5); until then it is missing and weekly-1 cannot be done.
+// stats: { best, runs, dailyRuns, lifetimeCoins, bestCombo, fevers, rocketsUsed, nearMisses, bossClears, weeklyRuns, revives }
+// weeklyRuns counts finished weekly challenge runs (M5).
 export const ACHIEVEMENTS = [
   { id: 'best-50', title: '50층 오르기', reward: 20, isDone: (s) => s.best >= 50 },
   { id: 'best-100', title: '100층 오르기', reward: 40, isDone: (s) => s.best >= 100 },

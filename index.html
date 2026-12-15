@@ -37,6 +37,11 @@
         <button id="btn-resume" class="primary">계속하기</button>
         <p class="pause-hint">P / Esc / Enter</p>
       </div>
+      <div id="revive-overlay" class="pause-overlay" hidden>
+        <p class="pause-title">이어할까요? <span id="revive-time">5</span></p>
+        <button id="btn-revive" class="primary">이어하기(30코인)</button>
+        <button id="btn-revive-no">그만하기</button>
+      </div>
     </div>
 
     <div id="controls" hidden>
@@ -58,6 +63,11 @@
         <button id="btn-daily" class="daily">
           <span>오늘의 계단</span>
           <small id="title-daily-best"></small>
+        </button>
+        <button id="btn-weekly" class="daily">
+          <span>주간 챌린지</span>
+          <small id="title-weekly-rule"></small>
+          <small id="title-weekly-best"></small>
         </button>
         <div class="button-row">
           <button id="btn-open-players">플레이어</button>

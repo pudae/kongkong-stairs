@@ -14,7 +14,10 @@ import {
 const STORAGE_KEY = 'kongkong-stairs:v1';
 const MAX_NAME_LENGTH = 10;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const STAT_KEYS = ['runs', 'dailyRuns', 'lifetimeCoins', 'bestCombo', 'fevers', 'rocketsUsed', 'nearMisses', 'bossClears'];
+const STAT_KEYS = ['runs', 'dailyRuns', 'lifetimeCoins', 'bestCombo', 'fevers', 'rocketsUsed', 'nearMisses', 'bossClears', 'weeklyRuns', 'revives'];
+const WEEK_PATTERN = /^\d{4}-W\d{2}$/;
+const GHOST_MODES = ['free', 'daily', 'weekly'];
+const GHOST_MAX_FLOORS = 3000;
 
 function newId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -26,6 +29,19 @@ function toCount(value) {
 
 function isDate(value) {
   return typeof value === 'string' && DATE_PATTERN.test(value);
+}
+
+function normalizeGhosts(raw) {
+  const ghosts = {};
+  for (const mode of GHOST_MODES) {
+    const ghost = raw?.[mode];
+    if (!Array.isArray(ghost?.deltas) || ghost.deltas.length === 0 || ghost.deltas.length > GHOST_MAX_FLOORS) continue;
+    if (!ghost.deltas.every((d) => Number.isInteger(d) && d >= 0)) continue;
+    const best = toCount(ghost.best);
+    if (best <= 0) continue;
+    ghosts[mode] = { best, deltas: ghost.deltas.slice() };
+  }
+  return ghosts;
 }
 
 function emptyStats() {
@@ -57,6 +73,11 @@ function normalizePlayer(raw) {
 
   const daily = isDate(raw.daily?.date) ? { date: raw.daily.date, best: toCount(raw.daily.best) } : null;
 
+  const weekly = typeof raw.weekly?.key === 'string' && WEEK_PATTERN.test(raw.weekly.key)
+    ? { key: raw.weekly.key, best: toCount(raw.weekly.best) }
+    : null;
+  const ghosts = normalizeGhosts(raw.ghosts);
+
   let missions = null;
   if (isDate(raw.missions?.date)) {
     const values = {};
@@ -77,6 +98,8 @@ function normalizePlayer(raw) {
     selected: owned.has(raw.selected) ? raw.selected : DEFAULT_CHARACTER_ID,
     stats,
     daily,
+    weekly,
+    ghosts,
     missions,
     achievements,
   };
@@ -94,6 +117,11 @@ function normalizeData(raw) {
 
 export function dailyBestOf(player, date) {
   return player.daily?.date === date ? player.daily.best : 0;
+}
+
+// weekly.best counts only for its own week; another week's record reads as 0.
+export function weeklyBestOf(player, week) {
+  return player.weekly?.key === week ? player.weekly.best : 0;
 }
 
 export class Profiles {
@@ -154,18 +182,31 @@ export class Profiles {
   }
 
   // Applies a finished run to the current player: records, coins, stats, missions, achievements.
+  // A weekly run also carries run.week ("YYYY-Www"); run.deltas (ghost floor times) is optional.
   recordRun(run, date) {
     const player = this.#requireCurrent();
     const isDaily = run.mode === 'daily';
+    const isWeekly = run.mode === 'weekly';
 
     const previousBest = player.best;
     player.best = Math.max(previousBest, run.score);
     const previousDailyBest = isDaily ? dailyBestOf(player, date) : 0;
     if (isDaily) player.daily = { date, best: Math.max(previousDailyBest, run.score) };
+    const previousWeeklyBest = isWeekly ? weeklyBestOf(player, run.week) : 0;
+    if (isWeekly) player.weekly = { key: run.week, best: Math.max(previousWeeklyBest, run.score) };
+
+    // Ghost: only a new best for this mode replaces the saved one.
+    const ghost = player.ghosts[run.mode];
+    let newGhost = false;
+    if (Array.isArray(run.deltas) && run.deltas.length > 0 && run.score > (ghost?.best ?? 0)) {
+      player.ghosts[run.mode] = { best: run.score, deltas: run.deltas.slice(0, GHOST_MAX_FLOORS).map((d) => Math.max(0, Math.round(d))) };
+      newGhost = true;
+    }
 
     const stats = player.stats;
     stats.runs += 1;
     if (isDaily) stats.dailyRuns += 1;
+    if (isWeekly) stats.weeklyRuns += 1;
     stats.lifetimeCoins += run.coins;
     stats.bestCombo = Math.max(stats.bestCombo, run.maxCombo);
     stats.fevers += run.fevers;
@@ -192,11 +233,24 @@ export class Profiles {
       newBest: run.score > previousBest,
       previousDailyBest,
       newDailyBest: isDaily && run.score > previousDailyBest,
+      previousWeeklyBest,
+      newWeeklyBest: isWeekly && run.score > previousWeeklyBest,
+      newGhost,
       missionsDone: missionResult.completed,
       achievementsDone,
       unlockedCharacters,
       rewardCoins,
     };
+  }
+
+  // Revive: pays REVIVE cost from the saved coins (not the current run's coins).
+  spendRevive(cost) {
+    const player = this.#requireCurrent();
+    if (player.coins < cost) return false;
+    player.coins -= cost;
+    player.stats.revives += 1;
+    this.#save();
+    return true;
   }
 
   buy(characterId) {

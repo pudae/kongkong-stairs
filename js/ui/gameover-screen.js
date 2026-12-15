@@ -27,15 +27,17 @@ export class GameOverScreen {
   render(summary) {
     this.mode = summary.mode;
     byId('over-title').textContent = summary.reason === 'timeout' ? '시간이 다 됐어요!' : '헛디뎠어요!';
-    byId('over-mode').hidden = summary.mode !== 'daily';
+    byId('over-mode').hidden = summary.mode !== 'daily' && summary.mode !== 'weekly';
+    byId('over-mode').textContent = summary.mode === 'weekly' ? `주간 챌린지 · ${summary.ruleTitle}` : '오늘의 계단';
     byId('over-score').textContent = summary.score;
 
     const record = byId('over-record');
-    record.hidden = !summary.newBest && !summary.newDailyBest;
-    record.textContent = summary.newBest ? '새 기록!' : '오늘의 계단 최고 기록!';
+    record.hidden = !summary.newBest && !summary.newDailyBest && !summary.newWeeklyBest;
+    record.textContent = summary.newBest ? '새 기록!' : summary.newWeeklyBest ? '이번 주 최고 기록!' : '오늘의 계단 최고 기록!';
 
     const stats = [`최고 기록 ${summary.best}층`, `얻은 코인 ${summary.coinsEarned}개`];
     if (summary.mode === 'daily') stats.splice(1, 0, `오늘 최고 ${summary.dailyBest}층`);
+    if (summary.mode === 'weekly') stats.splice(1, 0, `이번 주 최고 ${summary.weeklyBest}층`);
     // Each item stays on one line; the list wraps only between items.
     byId('over-stats').replaceChildren(...stats.map((text) => element('span', 'stat', text)));
 

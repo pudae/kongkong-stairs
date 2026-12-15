@@ -178,6 +178,17 @@ export class Renderer {
         this.#burst(feet.x, feet.y - 14, '#ef476f', 12, 70);
         this.#text(feet.x, feet.y - 30, '하트 사용!', '#ef476f');
         break;
+      case 'revive': {
+        const at = stairPosition(game, game.step);
+        Object.assign(player, { x: at.x, baseY: at.y, fromX: at.x, fromY: at.y, arc: 0, hop: 1, vx: 0, vy: 0, falling: false });
+        this.slowmo = 0;
+        this.flash = { color: '255, 210, 63', life: 0.3, max: 0.3 };
+        this.#burst(at.x, at.y - 12, '#ffd23f', 14, 80);
+        break;
+      }
+      case 'ghostPass':
+        this.#text(feet.x, feet.y - 30, '추월!', '#ff8fab');
+        break;
       case 'fall':
       case 'timeout':
         player.falling = true;
@@ -283,6 +294,7 @@ export class Renderer {
     for (const flag of this.flags) {
       if (flag.height >= first && flag.height <= last) this.#drawFlag(game, flag);
     }
+    this.#drawGhost(game, characterId);
     this.#drawPlayer(game, characterId);
     this.#drawItemAuras(game);
     this.#drawParticles();
@@ -469,6 +481,24 @@ export class Renderer {
     this.#drawTile(TILE.flagPole, poleX, y - size);
     this.#drawTile(TILE.flagFrames[Math.floor(this.time * 3) % TILE.flagFrames.length], poleX, y - size * 2);
     this.#label(flag.label, poleX + size / 2, y - size * 2 - 2, flag.own ? '#ffd23f' : '#ffffff', 7);
+  }
+
+  // Ghost of the saved best run: the same character, half transparent, on the floor it reached by now.
+  #drawGhost(game, characterId) {
+    if (!game.ghost || game.state === 'ready') return;
+    const floor = game.ghostFloor;
+    if (floor === game.step || floor + 1 >= game.stairs.length) return;
+    const { ctx } = this;
+    const art = this.characterArt.get(characterId);
+    const size = art.size;
+    const { x, y } = stairPosition(game, floor);
+    const facing = game.stairs[floor + 1].col - game.stairs[floor].col;
+    ctx.save();
+    ctx.globalAlpha = 0.4;
+    ctx.translate(Math.round(x), Math.round(y));
+    ctx.scale(facing > 0 ? -1 : 1, 1);
+    ctx.drawImage(art.canvas, (floor % art.frameCount) * size, 0, size, size, -size / 2, -size, size, size);
+    ctx.restore();
   }
 
   #drawPlayer(game, characterId) {

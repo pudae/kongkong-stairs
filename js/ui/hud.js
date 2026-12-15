@@ -21,6 +21,9 @@ export class Hud {
     this.hint = byId('hud-hint');
     this.banner = byId('hud-banner');
     this.danger = byId('danger');
+    this.revive = byId('revive-overlay');
+    this.reviveButton = byId('btn-revive');
+    this.reviveTime = byId('revive-time');
     byId('hud-coin-icon').replaceChildren(tileSprite(TILE.coinFrames[0], 1.5));
     this.shield.replaceChildren(tileSprite(TILE.heart, 1.5));
     this.lastCombo = 0;
@@ -28,14 +31,27 @@ export class Hud {
 
   show(mode) {
     this.root.hidden = false;
-    this.mode.hidden = mode !== 'daily';
+    this.mode.hidden = mode !== 'daily' && mode !== 'weekly';
+    this.mode.textContent = mode === 'weekly' ? '주간 챌린지' : '오늘의 계단';
+    this.revive.hidden = true;
     this.banner.classList.remove('show');
     this.combo.hidden = true;
     this.lastCombo = 0;
   }
 
+  showRevive(cost, secondsLeft) {
+    this.revive.hidden = false;
+    this.reviveButton.textContent = `이어하기(${cost}코인)`;
+    this.reviveTime.textContent = `${Math.ceil(secondsLeft)}`;
+  }
+
+  hideRevive() {
+    this.revive.hidden = true;
+  }
+
   hide() {
     this.root.hidden = true;
+    this.revive.hidden = true;
     this.danger.classList.remove('active');
   }
 
