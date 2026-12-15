@@ -163,6 +163,24 @@ async function main() {
           sfx.reward();
           ui.hud.showBanner('아슬아슬!', 'gold');
           break;
+        case 'goldStair':
+          sfx.gem();
+          break;
+        case 'crumbleStart':
+          sfx.shieldBreak();
+          break;
+        case 'crumbleSaved':
+          sfx.shieldBreak();
+          ui.hud.showBanner('하트 사용!', 'pink');
+          break;
+        case 'bossStart':
+          sfx.feverStart();
+          ui.hud.showBanner(`보스 층! ${event.seconds}초 버텨라`, 'pink');
+          break;
+        case 'bossClear':
+          sfx.reward();
+          ui.hud.showBanner(`보스 클리어! +${event.coinsGained}`, 'gold');
+          break;
         default:
           break;
       }
@@ -175,7 +193,7 @@ async function main() {
     const result = profiles.recordRun(
       {
         mode: run.mode, score: game.score, coins: game.coins, maxCombo: game.maxCombo, fevers: game.fevers,
-        rocketsUsed: game.rocketsUsed, nearMisses: game.nearMisses,
+        rocketsUsed: game.rocketsUsed, nearMisses: game.nearMisses, bossClears: game.bossClears,
       },
       run.date,
     );
@@ -265,7 +283,7 @@ async function main() {
     if (session === 'playing') {
       const event = game.update(dt);
       handleExtraEvents();
-      if (event?.type === 'timeout') {
+      if (event?.type === 'timeout' || event?.type === 'fall') {
         renderer.handle(event, game);
         finishRun();
       } else if (event?.type === 'feverEnd') {

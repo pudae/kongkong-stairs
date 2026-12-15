@@ -8,7 +8,7 @@
 // `random` is used only while generating stairs, so the same seeded random function always
 // produces the same stairs and items (daily stairs rely on this).
 
-import { floorRandom } from './random.js';
+import { floorRandom, xr } from './random.js';
 
 const LOOKAHEAD = 40;
 const GAUGE_GAIN_PER_STEP = 0.06;
@@ -44,6 +44,20 @@ const NEAR_MISS_LOW = 0.1;
 const NEAR_MISS_RECOVER = 0.25;
 const NEAR_MISS_COINS = 5;
 
+// M3 special stairs: one kind per floor at most, rolled on the 2nd value of xr(floor) (stair.special).
+const SPECIAL_MIN_STEP = 50;
+const GOLD_CHANCE = 0.03;
+const CRUMBLE_CHANCE = 0.04;
+const GOLD_COIN_MULTIPLIER = 3;
+const CRUMBLE_SECONDS = 0.8;
+
+// M3 boss floors: every BOSS_FLOORS-th floor doubles the gauge drain for BOSS_SECONDS.
+const BOSS_FLOORS = 100;
+const BOSS_SECONDS = 10;
+const BOSS_DRAIN_MULTIPLIER = 2;
+const BOSS_CLEAR_COINS = 10;
+const TIMER_EPSILON = 1e-9; // float leftovers from summing frame times count as 0
+
 // The stairs are built from segments; each segment has its own chance of changing direction.
 const SEGMENTS = {
   mixed: { turnChance: 0.35, minLength: 10, maxLength: 25 },
@@ -62,7 +76,7 @@ export class Game {
   constructor(random, seed = null) {
     this.random = random;
     this.seed = seed;
-    this.stairs = [{ col: 0, item: null, extra: null }];
+    this.stairs = [{ col: 0, item: null, extra: null, special: null }];
     this.direction = random() < 0.5 ? -1 : 1;
     this.segment = null;
     this.segmentLeft = 0;
@@ -89,6 +103,9 @@ export class Game {
     this.rocketsUsed = 0;
     this.nearMisses = 0;
     this.nearMissArmed = false;
+    this.crumbleLeft = 0; // > 0 while standing on a crumbling stair
+    this.bossLeft = 0;
+    this.bossClears = 0;
     this.pending = []; // extra events (item effects, magnet pickups, rocket steps, near misses)
   }
 
@@ -107,6 +124,10 @@ export class Game {
     return this.step;
   }
 
+  get inBoss() {
+    return this.bossLeft > 0;
+  }
+
   get inFever() {
     return this.feverLeft > 0;
   }
@@ -122,12 +143,16 @@ export class Game {
     return this.#move(true);
   }
 
-  // Returns { type: 'timeout' } or { type: 'feverEnd' } when that happens during this frame.
+  // Returns { type: 'timeout' }, { type: 'fall' } (crumbled stair) or { type: 'feverEnd' }
+  // when that happens during this frame.
   update(dt) {
     if (this.state !== 'playing') return null;
     this.elapsed += dt;
     if (this.combo > 0 && this.elapsed - this.lastStepAt > COMBO_WINDOW_SECONDS) this.#breakCombo();
-    // 1) timers
+    // 1) timers (boss and crumbling stairs keep running during a fever)
+    if (this.crumbleLeft > 0 && this.#advanceCrumble(dt)) return { type: 'fall' };
+    const wasInBoss = this.inBoss;
+    if (wasInBoss) this.#advanceBoss(dt);
     const wasInFever = this.inFever;
     if (wasInFever) this.feverLeft = Math.max(0, this.feverLeft - dt);
     const wasInRocket = this.inRocket;
@@ -137,7 +162,9 @@ export class Game {
       this.#magnetPull();
     }
     // 2) a fever (or a rocket ride) only skips the gauge drain
-    if (!wasInFever && !wasInRocket) this.gauge -= drainPerSecond(this.step) * dt;
+    if (!wasInFever && !wasInRocket) {
+      this.gauge -= drainPerSecond(this.step) * dt * (wasInBoss ? BOSS_DRAIN_MULTIPLIER : 1);
+    }
     // 3) gauge
     this.#checkNearMiss();
     if (this.gauge > 0) return wasInFever && !this.inFever ? { type: 'feverEnd' } : null;
@@ -182,6 +209,11 @@ export class Game {
     const item = next.item;
     const coinsGained = this.#collect(next);
     this.#extendStairs();
+    this.crumbleLeft = 0; // left the previous stair in time
+    if (next.special === 'crumble') {
+      this.crumbleLeft = CRUMBLE_SECONDS;
+      this.pending.push({ type: 'crumbleStart', index: this.step, seconds: CRUMBLE_SECONDS });
+    }
     this.#afterStep();
     return { type: 'step', item, coinsGained, feverStarted };
   }
@@ -190,6 +222,8 @@ export class Game {
   #collect(stair) {
     const item = stair.item;
     let coinsGained = 0;
+    const gold = stair.special === 'gold';
+    if (gold) stair.special = null; // paid out once
     if (item) {
       stair.item = null;
       if (item === 'heart') {
@@ -199,10 +233,11 @@ export class Game {
         }
         this.shield = true; // at most one heart
       } else {
-        coinsGained = this.#coinValue(item);
+        coinsGained = this.#coinValue(item) * (gold ? GOLD_COIN_MULTIPLIER : 1);
         this.coins += coinsGained;
       }
     }
+    if (gold) this.pending.push({ type: 'goldStair', index: this.stairs.indexOf(stair), coinsGained });
     if (stair.extra) {
       const extra = stair.extra;
       stair.extra = null;
@@ -253,6 +288,7 @@ export class Game {
       const item = next.item;
       const coinsGained = this.#collect(next);
       this.#extendStairs();
+      this.crumbleLeft = 0; // crumbling stairs on the rocket path are ignored
       this.pending.push({ type: 'rocketStep', item, coinsGained, last: !this.inRocket });
       this.#afterStep();
     }
@@ -260,7 +296,39 @@ export class Game {
     this.lastStepAt = this.elapsed;
   }
 
+  // Boss timer: runs during fevers and rockets too; only the drain itself follows the fever rule.
+  #advanceBoss(dt) {
+    this.bossLeft = Math.max(0, this.bossLeft - dt);
+    if (this.bossLeft > TIMER_EPSILON) return;
+    this.bossLeft = 0;
+    this.bossClears += 1;
+    this.coins += BOSS_CLEAR_COINS;
+    this.pending.push({ type: 'bossClear', coinsGained: BOSS_CLEAR_COINS });
+  }
+
+  // Crumbling stair: not left within CRUMBLE_SECONDS = fall. A heart is used instead: the player
+  // stays on the same stair (no automatic move), which is restored to a normal stair.
+  // Returns true when the run ended.
+  #advanceCrumble(dt) {
+    this.crumbleLeft = Math.max(0, this.crumbleLeft - dt);
+    if (this.crumbleLeft > TIMER_EPSILON) return false;
+    this.crumbleLeft = 0;
+    if (!this.shield) {
+      this.#end('fall');
+      return true;
+    }
+    this.shield = false;
+    this.stairs[this.step].special = null;
+    this.#breakCombo();
+    this.pending.push({ type: 'crumbleSaved', index: this.step });
+    return false;
+  }
+
   #afterStep() {
+    if (this.step % BOSS_FLOORS === 0) {
+      this.bossLeft = BOSS_SECONDS; // a new boss floor during a boss restarts the timer
+      this.pending.push({ type: 'bossStart', floor: this.step, seconds: BOSS_SECONDS });
+    }
     if (this.magnetLeft > 0) this.#magnetPull();
     this.#checkNearMiss();
   }
@@ -303,6 +371,8 @@ export class Game {
     this.magnetLeft = 0;
     this.rocketLeft = 0;
     this.rocketFloorsLeft = 0;
+    this.crumbleLeft = 0;
+    this.bossLeft = 0; // no boss reward after game over
   }
 
   #extendStairs() {
@@ -317,7 +387,8 @@ export class Game {
       if (this.random() < this.segment.turnChance) this.direction = -this.direction;
       const last = this.stairs[index - 1];
       const item = this.#rollItem(index);
-      this.stairs.push({ col: last.col + this.direction, item, extra: item ? null : this.#rollExtra(index) });
+      const extra = item ? null : this.#rollExtra(index);
+      this.stairs.push({ col: last.col + this.direction, item, extra, special: this.#rollSpecial(index) });
     }
   }
 
@@ -335,6 +406,17 @@ export class Game {
     if (r < MAGNET_CHANCE) return 'magnet';
     if (r < MAGNET_CHANCE + CLOCK_CHANCE) return 'clock';
     if (r < MAGNET_CHANCE + CLOCK_CHANCE + ROCKET_CHANCE) return 'rocket';
+    return null;
+  }
+
+  // Special stairs: 2nd value of xr(floor), so the M2 items (1st value) stay where they were.
+  #rollSpecial(index) {
+    if (this.seed === null || index < SPECIAL_MIN_STEP) return null;
+    const next = xr(this.seed, index);
+    next();
+    const r = next();
+    if (r < GOLD_CHANCE) return 'gold';
+    if (r < GOLD_CHANCE + CRUMBLE_CHANCE) return 'crumble';
     return null;
   }
 

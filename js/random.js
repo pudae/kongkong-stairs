@@ -26,7 +26,12 @@ export function mulberry32(seed) {
   };
 }
 
-// Per-floor random value for new content: independent of the stair random() call order.
+// Per-floor hash RNG for new content: independent of the stair random() call order.
+export function xr(seed, floor) {
+  return mulberry32(fnv1a(`${seed}|x|${floor}`));
+}
+
+// First value of xr(floor) (M2 items roll on this value).
 export function floorRandom(seed, floor) {
-  return mulberry32(fnv1a(`${seed}|x|${floor}`))();
+  return xr(seed, floor)();
 }

@@ -142,6 +142,35 @@ export class Renderer {
         this.#burst(feet.x, feet.y - 14, '#ffd23f', 14, 80);
         this.#text(feet.x, feet.y - 34, `아슬아슬! +${event.coinsGained}`, '#ffd23f');
         break;
+      case 'goldStair': {
+        const at = stairPosition(game, event.index);
+        this.#burst(at.x, at.y - 4, '#ffd23f', 14, 70);
+        this.#text(at.x, at.y - 36, event.coinsGained > 0 ? `황금 ×3 +${event.coinsGained}` : '황금 계단', '#ffd23f');
+        break;
+      }
+      case 'crumbleStart': {
+        const at = stairPosition(game, event.index);
+        this.#burst(at.x, at.y + 4, '#8d6e63', 6, 30);
+        this.#text(at.x, at.y - 36, '부서진다!', '#ff9f1c');
+        break;
+      }
+      case 'crumbleSaved':
+        this.shake = Math.max(this.shake, 4);
+        this.flash = { color: '239, 71, 111', life: 0.3, max: 0.3 };
+        this.#burst(feet.x, feet.y + 2, '#8d6e63', 12, 60);
+        this.#text(feet.x, feet.y - 30, '하트 사용! 계단 복구', '#ef476f');
+        break;
+      case 'bossStart':
+        this.flash = { color: '230, 57, 70', life: 0.35, max: 0.35 };
+        this.shake = Math.max(this.shake, 5);
+        this.#burst(feet.x, feet.y - 12, '#e63946', 20, 100);
+        this.#text(feet.x, feet.y - 36, `보스 층 ${event.floor}!`, '#e63946');
+        break;
+      case 'bossClear':
+        this.flash = { color: '255, 210, 63', life: 0.3, max: 0.3 };
+        this.#burst(feet.x, feet.y - 12, '#ffd23f', 20, 100);
+        this.#text(feet.x, feet.y - 36, `보스 클리어! +${event.coinsGained}`, '#ffd23f');
+        break;
       case 'blocked':
         this.shake = Math.max(this.shake, 4);
         this.flash = { color: '239, 71, 111', life: 0.3, max: 0.3 };
@@ -256,6 +285,7 @@ export class Renderer {
     this.#drawPlayer(game, characterId);
     this.#drawItemAuras(game);
     this.#drawParticles();
+    if (game.inBoss) this.#drawBoss(game);
 
     if (this.flash) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -275,6 +305,8 @@ export class Renderer {
     const half = STAIR_WIDTH / 2;
     this.#drawTile(stairs.left, x - half, y);
     this.#drawTile(stairs.right, x, y);
+    const special = game.stairs[index].special;
+    if (special) this.#drawSpecial(game, special, index, x, y);
     const extra = game.stairs[index].extra;
     if (extra) this.#drawExtra(extra, x, y - 20 + Math.round(Math.sin(this.time * 5 + index) * 1.5));
     const item = game.stairs[index].item;
@@ -284,6 +316,71 @@ export class Renderer {
       ? TILE.coinFrames[Math.floor(this.time * 4) % TILE.coinFrames.length]
       : item === 'gem' ? TILE.gem : TILE.heart;
     this.#drawTile(tile, x - SHEETS.tiles.tile / 2, y - 20 + bob);
+  }
+
+  // Special stairs, drawn over the stair tiles: gold glows, crumbling stairs show cracks
+  // (and shake while the player stands on them).
+  #drawSpecial(game, special, index, x, y) {
+    const ctx = this.ctx;
+    const left = x - STAIR_WIDTH / 2;
+    const h = SHEETS.tiles.tile / 2;
+    ctx.save();
+    if (special === 'gold') {
+      ctx.globalAlpha = 0.55 + 0.2 * Math.sin(this.time * 6 + index);
+      ctx.fillStyle = '#ffd23f';
+      ctx.fillRect(left, y, STAIR_WIDTH, h);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#fff8d6';
+      const shine = ((this.time * 30 + index * 7) % (STAIR_WIDTH + 8)) - 4;
+      ctx.fillRect(left + shine, y + 1, 2, h - 2);
+      ctx.strokeStyle = '#b8860b';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(left + 0.5, y + 0.5, STAIR_WIDTH - 1, h - 1);
+    } else if (special === 'crumble') {
+      const active = game.crumbleLeft > 0 && game.step === index;
+      const dx = active ? Math.round((Math.random() * 2 - 1) * 1.5) : 0;
+      ctx.globalAlpha = active ? 0.5 + 0.4 * (1 - game.crumbleLeft / 0.8) : 0.35;
+      ctx.fillStyle = '#5d4037';
+      ctx.fillRect(left + dx, y, STAIR_WIDTH, h);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#2b2d42';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(left + 6 + dx, y);
+      ctx.lineTo(left + 10 + dx, y + h / 2);
+      ctx.lineTo(left + 7 + dx, y + h);
+      ctx.moveTo(left + STAIR_WIDTH - 9 + dx, y);
+      ctx.lineTo(left + STAIR_WIDTH - 13 + dx, y + h / 2);
+      ctx.lineTo(left + STAIR_WIDTH - 10 + dx, y + h);
+      ctx.moveTo(left + STAIR_WIDTH / 2 + dx, y + 1);
+      ctx.lineTo(left + STAIR_WIDTH / 2 + 3 + dx, y + h - 1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Boss floor: pulsing red edges and a countdown bar at the top of the screen.
+  #drawBoss(game) {
+    const { ctx, canvas } = this;
+    const unit = this.scale;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const pulse = 0.25 + 0.15 * Math.sin(this.time * 8);
+    const edge = 10 * unit;
+    ctx.fillStyle = `rgba(230, 57, 70, ${pulse})`;
+    ctx.fillRect(0, 0, edge, canvas.height);
+    ctx.fillRect(canvas.width - edge, 0, edge, canvas.height);
+    const barW = canvas.width * 0.6;
+    const barX = (canvas.width - barW) / 2;
+    const barY = canvas.height * 0.16;
+    const barH = 4 * unit;
+    ctx.fillStyle = 'rgba(43, 45, 66, 0.8)';
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.fillStyle = '#e63946';
+    ctx.fillRect(barX, barY, barW * (game.bossLeft / 10), barH);
+    ctx.setTransform(unit, 0, 0, unit, 0, 0);
+    this.#label(`BOSS ${game.bossLeft.toFixed(1)}`, canvas.width / 2 / unit, barY / unit - 1, '#e63946', 9);
+    ctx.restore();
   }
 
   // New items drawn with Canvas shapes, inside an 18x18 box whose top-left is (x - 9, top).
