@@ -1,6 +1,6 @@
 // Seeded random numbers, so every device builds the same stairs for the same seed text.
 
-function hashText(text) {
+export function fnv1a(text) {
   // FNV-1a, 32-bit.
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
@@ -12,7 +12,11 @@ function hashText(text) {
 
 // mulberry32: small, fast, and good enough for game content.
 export function createSeededRandom(seedText) {
-  let state = hashText(seedText);
+  return mulberry32(fnv1a(seedText));
+}
+
+export function mulberry32(seed) {
+  let state = seed >>> 0;
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;
     let t = state;
@@ -20,4 +24,9 @@ export function createSeededRandom(seedText) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+// Per-floor random value for new content: independent of the stair random() call order.
+export function floorRandom(seed, floor) {
+  return mulberry32(fnv1a(`${seed}|x|${floor}`))();
 }

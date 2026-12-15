@@ -8,6 +8,8 @@
 // `random` is used only while generating stairs, so the same seeded random function always
 // produces the same stairs and items (daily stairs rely on this).
 
+import { floorRandom } from './random.js';
+
 const LOOKAHEAD = 40;
 const GAUGE_GAIN_PER_STEP = 0.06;
 const BASE_DRAIN = 0.12;
@@ -26,6 +28,22 @@ const HEART_DUPLICATE_COINS = 3; // picking up a heart while already holding one
 const GEM_CHANCE = 0.006;
 const COIN_CHANCE = 0.12;
 
+// M2 items: placed only on floors whose item roll was empty, using the per-floor hash RNG (stair.extra).
+const EXTRA_MIN_STEP = 30;
+const MAGNET_CHANCE = 0.01;
+const CLOCK_CHANCE = 0.015;
+const ROCKET_CHANCE = 0.005;
+const MAGNET_SECONDS = 3;
+const MAGNET_RANGE = 5;
+const CLOCK_GAUGE = 0.3;
+const CLOCK_FEVER_COINS = 3;
+const ROCKET_SECONDS = 0.5;
+const ROCKET_FLOORS = 5;
+const ROCKET_COMBO = 5;
+const NEAR_MISS_LOW = 0.1;
+const NEAR_MISS_RECOVER = 0.25;
+const NEAR_MISS_COINS = 5;
+
 // The stairs are built from segments; each segment has its own chance of changing direction.
 const SEGMENTS = {
   mixed: { turnChance: 0.35, minLength: 10, maxLength: 25 },
@@ -40,9 +58,11 @@ function drainPerSecond(step) {
 }
 
 export class Game {
-  constructor(random) {
+  // seed: text for the per-floor RNG of new items; without it no new items appear.
+  constructor(random, seed = null) {
     this.random = random;
-    this.stairs = [{ col: 0, item: null }];
+    this.seed = seed;
+    this.stairs = [{ col: 0, item: null, extra: null }];
     this.direction = random() < 0.5 ? -1 : 1;
     this.segment = null;
     this.segmentLeft = 0;
@@ -62,6 +82,25 @@ export class Game {
     this.feverLeft = 0;
     this.fevers = 0;
     this.shield = false;
+    this.magnetLeft = 0;
+    this.rocketLeft = 0;
+    this.rocketFloorsLeft = 0;
+    this.rocketProgress = 0;
+    this.rocketsUsed = 0;
+    this.nearMisses = 0;
+    this.nearMissArmed = false;
+    this.pending = []; // extra events (item effects, magnet pickups, rocket steps, near misses)
+  }
+
+  // Returns and clears the extra events queued since the last call.
+  takeEvents() {
+    const events = this.pending;
+    this.pending = [];
+    return events;
+  }
+
+  get inRocket() {
+    return this.rocketFloorsLeft > 0;
   }
 
   get score() {
@@ -73,12 +112,12 @@ export class Game {
   }
 
   climb() {
-    if (this.state === 'over') return null;
+    if (this.state === 'over' || this.inRocket) return null;
     return this.#move(false);
   }
 
   turn() {
-    if (this.state === 'over') return null;
+    if (this.state === 'over' || this.inRocket) return null;
     this.facing = -this.facing;
     return this.#move(true);
   }
@@ -91,9 +130,16 @@ export class Game {
     // 1) timers
     const wasInFever = this.inFever;
     if (wasInFever) this.feverLeft = Math.max(0, this.feverLeft - dt);
-    // 2) a fever only skips the gauge drain
-    if (!wasInFever) this.gauge -= drainPerSecond(this.step) * dt;
+    const wasInRocket = this.inRocket;
+    if (wasInRocket) this.#advanceRocket(dt);
+    if (this.magnetLeft > 0) {
+      this.magnetLeft = Math.max(0, this.magnetLeft - dt);
+      this.#magnetPull();
+    }
+    // 2) a fever (or a rocket ride) only skips the gauge drain
+    if (!wasInFever && !wasInRocket) this.gauge -= drainPerSecond(this.step) * dt;
     // 3) gauge
+    this.#checkNearMiss();
     if (this.gauge > 0) return wasInFever && !this.inFever ? { type: 'feverEnd' } : null;
     this.gauge = 0;
     this.#end('timeout');
@@ -134,9 +180,18 @@ export class Game {
     }
 
     const item = next.item;
+    const coinsGained = this.#collect(next);
+    this.#extendStairs();
+    this.#afterStep();
+    return { type: 'step', item, coinsGained, feverStarted };
+  }
+
+  // Picks up the stair's item (coin/gem/heart); new items are applied as events. Returns coins gained.
+  #collect(stair) {
+    const item = stair.item;
     let coinsGained = 0;
     if (item) {
-      next.item = null;
+      stair.item = null;
       if (item === 'heart') {
         if (this.shield) {
           coinsGained = HEART_DUPLICATE_COINS;
@@ -144,12 +199,96 @@ export class Game {
         }
         this.shield = true; // at most one heart
       } else {
-        coinsGained = ITEM_COINS[item] * (this.inFever ? FEVER_COIN_MULTIPLIER : 1);
+        coinsGained = this.#coinValue(item);
         this.coins += coinsGained;
       }
     }
-    this.#extendStairs();
-    return { type: 'step', item, coinsGained, feverStarted };
+    if (stair.extra) {
+      const extra = stair.extra;
+      stair.extra = null;
+      this.#useExtra(extra);
+    }
+    return coinsGained;
+  }
+
+  #coinValue(item) {
+    return ITEM_COINS[item] * (this.inFever ? FEVER_COIN_MULTIPLIER : 1);
+  }
+
+  #useExtra(extra) {
+    if (extra === 'magnet') {
+      this.magnetLeft = MAGNET_SECONDS;
+      this.pending.push({ type: 'itemMagnet', seconds: MAGNET_SECONDS });
+    } else if (extra === 'clock') {
+      if (this.inFever) {
+        this.coins += CLOCK_FEVER_COINS;
+        this.pending.push({ type: 'itemClock', gauge: 0, coinsGained: CLOCK_FEVER_COINS });
+      } else {
+        const before = this.gauge;
+        this.gauge = Math.min(1, this.gauge + CLOCK_GAUGE);
+        this.pending.push({ type: 'itemClock', gauge: this.gauge - before, coinsGained: 0 });
+      }
+    } else if (extra === 'rocket') {
+      this.rocketsUsed += 1;
+      this.rocketFloorsLeft = ROCKET_FLOORS; // a rocket picked up mid-ride restarts the 5 floors
+      this.rocketProgress = 0;
+      this.rocketLeft = ROCKET_SECONDS;
+      this.combo += ROCKET_COMBO;
+      this.maxCombo = Math.max(this.maxCombo, this.combo);
+      this.pending.push({ type: 'itemRocket', floors: ROCKET_FLOORS });
+    }
+  }
+
+  // Rocket: ROCKET_FLOORS floors spread evenly over ROCKET_SECONDS, no direction check.
+  #advanceRocket(dt) {
+    this.rocketLeft = Math.max(0, this.rocketLeft - dt);
+    this.rocketProgress += dt;
+    const interval = ROCKET_SECONDS / ROCKET_FLOORS;
+    while (this.inRocket && (this.rocketProgress >= interval || this.rocketLeft === 0)) {
+      this.rocketProgress = Math.max(0, this.rocketProgress - interval);
+      this.rocketFloorsLeft -= 1;
+      const next = this.stairs[this.step + 1];
+      this.step += 1;
+      this.facing = next.col - this.stairs[this.step - 1].col;
+      const item = next.item;
+      const coinsGained = this.#collect(next);
+      this.#extendStairs();
+      this.pending.push({ type: 'rocketStep', item, coinsGained, last: !this.inRocket });
+      this.#afterStep();
+    }
+    // Keep the combo alive after landing.
+    this.lastStepAt = this.elapsed;
+  }
+
+  #afterStep() {
+    if (this.magnetLeft > 0) this.#magnetPull();
+    this.#checkNearMiss();
+  }
+
+  // Magnet: coins and gems on the next MAGNET_RANGE floors are collected at once.
+  #magnetPull() {
+    for (let i = this.step + 1; i <= this.step + MAGNET_RANGE; i++) {
+      const stair = this.stairs[i];
+      if (stair.item !== 'coin' && stair.item !== 'gem') continue;
+      const item = stair.item;
+      stair.item = null;
+      const coinsGained = this.#coinValue(item);
+      this.coins += coinsGained;
+      this.pending.push({ type: 'magnetPickup', index: i, item, coinsGained });
+    }
+  }
+
+  // Near miss: gauge fell below NEAR_MISS_LOW, then recovered to NEAR_MISS_RECOVER.
+  #checkNearMiss() {
+    if (this.state === 'over') return;
+    if (this.gauge < NEAR_MISS_LOW) {
+      if (this.gauge > 0) this.nearMissArmed = true;
+    } else if (this.nearMissArmed && this.gauge >= NEAR_MISS_RECOVER) {
+      this.nearMissArmed = false;
+      this.nearMisses += 1;
+      this.coins += NEAR_MISS_COINS;
+      this.pending.push({ type: 'nearMiss', coinsGained: NEAR_MISS_COINS });
+    }
   }
 
   #breakCombo() {
@@ -161,6 +300,9 @@ export class Game {
     this.state = 'over';
     this.overReason = reason;
     this.feverLeft = 0;
+    this.magnetLeft = 0;
+    this.rocketLeft = 0;
+    this.rocketFloorsLeft = 0;
   }
 
   #extendStairs() {
@@ -174,7 +316,8 @@ export class Game {
       this.segmentLeft -= 1;
       if (this.random() < this.segment.turnChance) this.direction = -this.direction;
       const last = this.stairs[index - 1];
-      this.stairs.push({ col: last.col + this.direction, item: this.#rollItem(index) });
+      const item = this.#rollItem(index);
+      this.stairs.push({ col: last.col + this.direction, item, extra: item ? null : this.#rollExtra(index) });
     }
   }
 
@@ -183,6 +326,16 @@ export class Game {
     const r = this.random();
     if (r < 0.6) return 'mixed';
     return r < 0.8 ? 'straight' : 'zigzag';
+  }
+
+  // New items use only the per-floor hash RNG, never this.random (daily stairs stay the same).
+  #rollExtra(index) {
+    if (this.seed === null || index < EXTRA_MIN_STEP) return null;
+    const r = floorRandom(this.seed, index);
+    if (r < MAGNET_CHANCE) return 'magnet';
+    if (r < MAGNET_CHANCE + CLOCK_CHANCE) return 'clock';
+    if (r < MAGNET_CHANCE + CLOCK_CHANCE + ROCKET_CHANCE) return 'rocket';
+    return null;
   }
 
   #rollItem(index) {

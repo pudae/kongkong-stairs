@@ -79,7 +79,8 @@ async function main() {
   const startRun = (mode) => {
     sfx.unlock();
     const date = todayKey();
-    game = new Game(mode === 'daily' ? createSeededRandom(`daily:${date}`) : Math.random);
+    const seed = mode === 'daily' ? `daily:${date}` : `free:${Math.random()}`;
+    game = new Game(mode === 'daily' ? createSeededRandom(seed) : Math.random, seed);
     run = { mode, date, flags: recordFlags(profiles, mode, date), overtaken: [] };
     renderer.reset(game, run.flags);
     session = 'playing';
@@ -131,11 +132,51 @@ async function main() {
     if (lines.length > 0) ui.hud.showBanner(lines.join('\n'), tone);
   };
 
+  // Extra events from item effects, magnet pickups, rocket steps and near misses.
+  const handleExtraEvents = () => {
+    for (const event of game.takeEvents()) {
+      renderer.handle(event, game);
+      switch (event.type) {
+        case 'itemMagnet':
+          sfx.gem();
+          ui.hud.showBanner('자석!', 'gold');
+          break;
+        case 'itemClock':
+          sfx.heart();
+          break;
+        case 'itemRocket':
+          sfx.feverStart();
+          ui.hud.showBanner('로켓!', 'gold');
+          break;
+        case 'magnetPickup':
+          if (event.item === 'gem') sfx.gem();
+          else sfx.coin();
+          break;
+        case 'rocketStep':
+          sfx.step(game.combo);
+          if (event.item === 'coin') sfx.coin();
+          else if (event.item === 'gem') sfx.gem();
+          else if (event.item === 'heart') sfx.heart();
+          announceProgress();
+          break;
+        case 'nearMiss':
+          sfx.reward();
+          ui.hud.showBanner('아슬아슬!', 'gold');
+          break;
+        default:
+          break;
+      }
+    }
+  };
+
   const finishRun = () => {
     session = 'ending';
     sfx.fail();
     const result = profiles.recordRun(
-      { mode: run.mode, score: game.score, coins: game.coins, maxCombo: game.maxCombo, fevers: game.fevers },
+      {
+        mode: run.mode, score: game.score, coins: game.coins, maxCombo: game.maxCombo, fevers: game.fevers,
+        rocketsUsed: game.rocketsUsed, nearMisses: game.nearMisses,
+      },
       run.date,
     );
     const summary = {
@@ -184,6 +225,7 @@ async function main() {
       } else if (event.type === 'fall') {
         finishRun();
       }
+      handleExtraEvents();
       ui.hud.update(game);
     },
     onConfirm: () => {
@@ -222,6 +264,7 @@ async function main() {
     }
     if (session === 'playing') {
       const event = game.update(dt);
+      handleExtraEvents();
       if (event?.type === 'timeout') {
         renderer.handle(event, game);
         finishRun();

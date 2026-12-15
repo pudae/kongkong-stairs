@@ -70,6 +70,7 @@ export class Renderer {
     this.texts = [];
     this.trail = [];
     this.trailTimer = 0;
+    this.beams = [];
     this.flags = flags;
     this.background.reset();
   }
@@ -99,6 +100,48 @@ export class Renderer {
         }
         break;
       }
+      case 'itemMagnet':
+        this.#burst(feet.x, feet.y - 14, '#e63946', 12, 70);
+        this.#text(feet.x, feet.y - 30, '자석!', '#e63946');
+        break;
+      case 'magnetPickup': {
+        const at = stairPosition(game, event.index);
+        const color = event.item === 'gem' ? '#4cc9f0' : '#ffd23f';
+        this.beams.push({ fromX: at.x, fromY: at.y - 12, color, life: 0.25, max: 0.25 });
+        this.#burst(at.x, at.y - 12, color, 5, 40);
+        this.#text(at.x, at.y - 26, `+${event.coinsGained}`, color);
+        break;
+      }
+      case 'itemClock':
+        this.#burst(feet.x, feet.y - 14, '#06d6a0', 10, 60);
+        this.#text(feet.x, feet.y - 30, event.coinsGained > 0 ? `+${event.coinsGained}` : '시간 +', '#06d6a0');
+        break;
+      case 'itemRocket':
+        this.flash = { color: '255, 159, 28', life: 0.2, max: 0.2 };
+        this.shake = Math.max(this.shake, 3);
+        this.#burst(feet.x, feet.y - 8, '#ff9f1c', 16, 90);
+        this.#text(feet.x, feet.y - 30, '로켓! 콤보 +5', '#ff9f1c');
+        break;
+      case 'rocketStep': {
+        player.fromX = player.x;
+        player.fromY = player.baseY;
+        player.hop = 0;
+        const target = stairPosition(game, game.step);
+        this.#burst(feet.x, feet.y, '#ff9f1c', 4, 40);
+        if (event.item === 'coin' || event.item === 'gem') {
+          const color = event.item === 'gem' ? '#4cc9f0' : '#ffd23f';
+          this.#burst(target.x, target.y - 12, color, 6, 60);
+          this.#text(target.x, target.y - 26, `+${event.coinsGained}`, color);
+        } else if (event.item === 'heart') {
+          this.#text(target.x, target.y - 26, '하트!', '#ef476f');
+        }
+        break;
+      }
+      case 'nearMiss':
+        this.flash = { color: '255, 210, 63', life: 0.25, max: 0.25 };
+        this.#burst(feet.x, feet.y - 14, '#ffd23f', 14, 80);
+        this.#text(feet.x, feet.y - 34, `아슬아슬! +${event.coinsGained}`, '#ffd23f');
+        break;
       case 'blocked':
         this.shake = Math.max(this.shake, 4);
         this.flash = { color: '239, 71, 111', life: 0.3, max: 0.3 };
@@ -183,6 +226,8 @@ export class Renderer {
       t.y -= 22 * worldDt;
     }
     this.texts = this.texts.filter((t) => t.life > 0);
+    for (const b of this.beams) b.life -= dt;
+    this.beams = this.beams.filter((b) => b.life > 0);
   }
 
   draw(game, characterId) {
@@ -209,6 +254,7 @@ export class Renderer {
       if (flag.height >= first && flag.height <= last) this.#drawFlag(game, flag);
     }
     this.#drawPlayer(game, characterId);
+    this.#drawItemAuras(game);
     this.#drawParticles();
 
     if (this.flash) {
@@ -229,6 +275,8 @@ export class Renderer {
     const half = STAIR_WIDTH / 2;
     this.#drawTile(stairs.left, x - half, y);
     this.#drawTile(stairs.right, x, y);
+    const extra = game.stairs[index].extra;
+    if (extra) this.#drawExtra(extra, x, y - 20 + Math.round(Math.sin(this.time * 5 + index) * 1.5));
     const item = game.stairs[index].item;
     if (!item) return;
     const bob = Math.round(Math.sin(this.time * 5 + index) * 1.5);
@@ -236,6 +284,69 @@ export class Renderer {
       ? TILE.coinFrames[Math.floor(this.time * 4) % TILE.coinFrames.length]
       : item === 'gem' ? TILE.gem : TILE.heart;
     this.#drawTile(tile, x - SHEETS.tiles.tile / 2, y - 20 + bob);
+  }
+
+  // New items drawn with Canvas shapes, inside an 18x18 box whose top-left is (x - 9, top).
+  #drawExtra(extra, x, top) {
+    const ctx = this.ctx;
+    const cy = top + 9;
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#2b2d42';
+    if (extra === 'magnet') {
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = '#e63946';
+      ctx.beginPath();
+      ctx.arc(x, cy, 5, Math.PI, 0, false);
+      ctx.moveTo(x - 5, cy);
+      ctx.lineTo(x - 5, cy + 5);
+      ctx.moveTo(x + 5, cy);
+      ctx.lineTo(x + 5, cy + 5);
+      ctx.stroke();
+      ctx.fillStyle = '#e9ecef';
+      ctx.fillRect(x - 7, cy + 4, 4, 3);
+      ctx.fillRect(x + 3, cy + 4, 4, 3);
+    } else if (extra === 'clock') {
+      ctx.fillStyle = '#06d6a0';
+      ctx.beginPath();
+      ctx.arc(x, cy, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(x, cy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#2b2d42';
+      ctx.beginPath();
+      ctx.moveTo(x, cy);
+      ctx.lineTo(x, cy - 4);
+      const a = this.time * 4;
+      ctx.moveTo(x, cy);
+      ctx.lineTo(x + Math.cos(a) * 3, cy + Math.sin(a) * 3);
+      ctx.stroke();
+    } else if (extra === 'rocket') {
+      ctx.fillStyle = '#ff9f1c';
+      ctx.beginPath();
+      ctx.moveTo(x, cy + 6);
+      ctx.lineTo(x - 2, cy + 9 + Math.sin(this.time * 30) * 1.5);
+      ctx.lineTo(x + 2, cy + 9);
+      ctx.fill();
+      ctx.fillStyle = '#e63946';
+      ctx.fillRect(x - 5, cy + 2, 3, 4);
+      ctx.fillRect(x + 2, cy + 2, 3, 4);
+      ctx.fillStyle = '#e9ecef';
+      ctx.beginPath();
+      ctx.moveTo(x, cy - 8);
+      ctx.quadraticCurveTo(x + 4, cy - 3, x + 3, cy + 6);
+      ctx.lineTo(x - 3, cy + 6);
+      ctx.quadraticCurveTo(x - 4, cy - 3, x, cy - 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#4cc9f0';
+      ctx.fillRect(x - 1, cy - 3, 2, 2);
+    }
+    ctx.restore();
   }
 
   #drawFlag(game, flag) {
@@ -282,6 +393,45 @@ export class Renderer {
       const heart = 9;
       const bob = Math.sin(this.time * 6) * 1.5;
       this.#drawTile(TILE.heart, Math.round(player.x - heart / 2), Math.round(y - size - heart + bob), heart);
+    }
+  }
+
+  // Magnet ring and pull beams, and the rocket's flame, around the player.
+  #drawItemAuras(game) {
+    const { ctx, player } = this;
+    if (player.falling) return;
+    const y = player.baseY - player.arc;
+    if (game.magnetLeft > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.25 * Math.sin(this.time * 10);
+      ctx.strokeStyle = '#e63946';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(player.x, y - 12, 16 + Math.sin(this.time * 6) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const b of this.beams) {
+      ctx.save();
+      ctx.globalAlpha = b.life / b.max;
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(b.fromX, b.fromY);
+      ctx.lineTo(player.x, y - 12);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (game.inRocket) {
+      ctx.save();
+      for (let i = 0; i < 3; i++) {
+        ctx.fillStyle = i === 0 ? '#ffd23f' : '#ff9f1c';
+        ctx.globalAlpha = 0.8 - i * 0.2;
+        const w = 6 - i * 1.5;
+        const h = 8 + i * 4 + Math.random() * 3;
+        ctx.fillRect(Math.round(player.x - w / 2), Math.round(player.baseY), w, h);
+      }
+      ctx.restore();
     }
   }
 
