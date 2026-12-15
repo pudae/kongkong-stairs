@@ -2,7 +2,7 @@ import { loadSheetImages } from './assets.js';
 import { Sfx } from './audio.js';
 import { todayKey } from './calendar.js';
 import { buildCharacterArt } from './character-art.js';
-import { DEFAULT_CHARACTER_ID } from './characters.js';
+import { DEFAULT_CHARACTER_ID, abilityFor } from './characters.js';
 import { Game } from './game.js';
 import { bindInput } from './input.js';
 import { Profiles, dailyBestOf } from './profiles.js';
@@ -80,7 +80,8 @@ async function main() {
     sfx.unlock();
     const date = todayKey();
     const seed = mode === 'daily' ? `daily:${date}` : `free:${Math.random()}`;
-    game = new Game(mode === 'daily' ? createSeededRandom(seed) : Math.random, seed);
+    const ability = abilityFor(profiles.current?.selected ?? DEFAULT_CHARACTER_ID, mode);
+    game = new Game(mode === 'daily' ? createSeededRandom(seed) : Math.random, seed, ability);
     run = { mode, date, flags: recordFlags(profiles, mode, date), overtaken: [] };
     renderer.reset(game, run.flags);
     session = 'playing';

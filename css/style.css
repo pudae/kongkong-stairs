@@ -515,6 +515,12 @@ button.primary {
   color: #5c5f77;
 }
 
+.character-ability {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #b7791f;
+}
+
 .big-score {
   font-size: 2rem;
   font-weight: 800;

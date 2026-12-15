@@ -12,6 +12,8 @@ import { floorRandom, xr } from './random.js';
 
 const LOOKAHEAD = 40;
 const GAUGE_GAIN_PER_STEP = 0.06;
+const GAUGE_BONUS_GAIN_PER_STEP = 0.07; // gaugeBonus ability
+const COIN_BONUS_RATE = 0.1; // coinBonus ability: +10% of the run's coins, rounded down, at game over
 const BASE_DRAIN = 0.12;
 const EXTRA_DRAIN = 0.43;
 const DRAIN_GROWTH_STEPS = 350;
@@ -73,9 +75,13 @@ function drainPerSecond(step) {
 
 export class Game {
   // seed: text for the per-floor RNG of new items; without it no new items appear.
-  constructor(random, seed = null) {
+  // ability: character ability id (see characters.js abilityFor) or null.
+  constructor(random, seed = null, ability = null) {
     this.random = random;
     this.seed = seed;
+    this.ability = ability;
+    this.gaugeGain = ability === 'gaugeBonus' ? GAUGE_BONUS_GAIN_PER_STEP : GAUGE_GAIN_PER_STEP;
+    this.abilityCoins = 0; // coinBonus coins added at game over
     this.stairs = [{ col: 0, item: null, extra: null, special: null }];
     this.direction = random() < 0.5 ? -1 : 1;
     this.segment = null;
@@ -95,7 +101,7 @@ export class Game {
     this.feverCharge = 0;
     this.feverLeft = 0;
     this.fevers = 0;
-    this.shield = false;
+    this.shield = ability === 'startShield';
     this.magnetLeft = 0;
     this.rocketLeft = 0;
     this.rocketFloorsLeft = 0;
@@ -192,7 +198,7 @@ export class Game {
     this.maxCombo = Math.max(this.maxCombo, this.combo);
     this.lastStepAt = this.elapsed;
     this.step += 1;
-    this.gauge = Math.min(1, this.gauge + GAUGE_GAIN_PER_STEP);
+    this.gauge = Math.min(1, this.gauge + this.gaugeGain);
 
     let feverStarted = false;
     if (!this.inFever) {
@@ -376,6 +382,10 @@ export class Game {
     this.rocketFloorsLeft = 0;
     this.crumbleLeft = 0;
     this.bossLeft = 0; // no boss reward after game over
+    if (this.ability === 'coinBonus') {
+      this.abilityCoins = Math.floor(this.coins * COIN_BONUS_RATE);
+      this.coins += this.abilityCoins;
+    }
   }
 
   #extendStairs() {
