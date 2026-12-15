@@ -43,7 +43,7 @@ test('gold stair: gem x3; empty gold stair gives nothing but still emits', () =>
   assert.deepEqual(ofType(g.takeEvents(), 'goldStair').map((e) => e.coinsGained), [30, 0]);
 });
 
-test('decision (a): x3 applies only to that stair\'s coin/gem (not hearts, clock coins, magnet pickups, next stairs)', () => {
+test('decision (a): x3 applies only to that stair\'s coin/gem (not hearts, clock coins, magnet pickups from normal stairs, next stairs)', () => {
   const g = newGame();
   clearAll(g);
   g.shield = true;
@@ -72,6 +72,32 @@ test('gold stair in fever: fever x2 and gold x3 stack on the coin', () => {
   step(g);
   assert.equal(g.coins, 6);
 });
+
+// 10d7baa: a magnet pulling a coin/gem off a gold stair pays x3 too, once.
+for (const [label, fever, coin, gem] of [['normal', false, 3, 30], ['fever', true, 6, 60]]) {
+  test(`magnet on gold stairs (${label}): coin +${coin}, gem +${gem}, no double pay when stepped on later`, () => {
+    const g = newGame();
+    clearAll(g);
+    if (fever) g.feverLeft = 100;
+    g.stairs[1].extra = 'magnet';
+    g.stairs[3].special = 'gold';
+    g.stairs[3].item = 'coin';
+    g.stairs[5].special = 'gold';
+    g.stairs[5].item = 'gem';
+    step(g); // floor 1: magnet pulls floors 2..6
+    const ev = g.takeEvents();
+    assert.deepEqual(ofType(ev, 'magnetPickup').map((e) => [e.index, e.item, e.coinsGained]), [[3, 'coin', coin], [5, 'gem', gem]]);
+    assert.equal(g.coins, coin + gem);
+    assert.equal(g.stairs[3].special, null);
+    assert.equal(g.stairs[5].special, null);
+    for (let k = 0; k < 5; k++) assert.equal(step(g).coinsGained, 0);
+    assert.equal(g.step, 6);
+    assert.equal(g.coins, coin + gem);
+    const later = g.takeEvents();
+    assert.equal(ofType(later, 'goldStair').length, 0);
+    assert.equal(ofType(later, 'magnetPickup').length, 0);
+  });
+}
 
 // ---- crumbling stairs ----
 
