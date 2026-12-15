@@ -7,7 +7,7 @@ const { Profiles, normalizePlayer, normalizeData, STAT_KEYS, dailyBestOf } =
 const KEY = 'kongkong-stairs:v1';
 
 test('STAT_KEYS', () => {
-  assert.deepEqual(STAT_KEYS, ['runs', 'dailyRuns', 'lifetimeCoins', 'bestCombo', 'fevers', 'rocketsUsed', 'nearMisses']);
+  assert.deepEqual(STAT_KEYS, ['runs', 'dailyRuns', 'lifetimeCoins', 'bestCombo', 'fevers', 'rocketsUsed', 'nearMisses', 'bossClears']);
 });
 
 test('normalizePlayer rejects invalid', () => {
@@ -20,7 +20,7 @@ test('normalizePlayer rejects invalid', () => {
 test('normalizePlayer defaults', () => {
   assert.deepEqual(normalizePlayer({ id: 'x', name: ' 진모 ' }), {
     id: 'x', name: '진모', best: 0, coins: 0, owned: ['green'], selected: 'green',
-    stats: { runs: 0, dailyRuns: 0, lifetimeCoins: 0, bestCombo: 0, fevers: 0, rocketsUsed: 0, nearMisses: 0 },
+    stats: { runs: 0, dailyRuns: 0, lifetimeCoins: 0, bestCombo: 0, fevers: 0, rocketsUsed: 0, nearMisses: 0, bossClears: 0 },
     daily: null, missions: null, achievements: [],
   });
 });
@@ -39,7 +39,7 @@ test('normalizePlayer cleans fields', () => {
   assert.equal(p.coins, 0);
   assert.deepEqual(p.owned, ['green', 'blue', 'pink', 'gold'], 'owned sorted by CHARACTERS order, achievement unlocks added');
   assert.equal(p.selected, 'green');
-  assert.deepEqual(p.stats, { runs: 4, dailyRuns: 0, lifetimeCoins: 0, bestCombo: 7, fevers: 1, rocketsUsed: 0, nearMisses: 0 });
+  assert.deepEqual(p.stats, { runs: 4, dailyRuns: 0, lifetimeCoins: 0, bestCombo: 7, fevers: 1, rocketsUsed: 0, nearMisses: 0, bossClears: 0 });
   assert.deepEqual(p.daily, { date: '2026-12-15', best: 30 });
   assert.equal(p.missions, null);
   assert.deepEqual(p.achievements, ['best-300']);
@@ -47,7 +47,15 @@ test('normalizePlayer cleans fields', () => {
 
 test('old 5-key stats save loads with rocketsUsed/nearMisses filled as 0', () => {
   const oldStats = { runs: 3, dailyRuns: 1, lifetimeCoins: 50, bestCombo: 12, fevers: 2 };
-  const expected = { ...oldStats, rocketsUsed: 0, nearMisses: 0 };
+  const expected = { ...oldStats, rocketsUsed: 0, nearMisses: 0, bossClears: 0 };
+  assert.deepEqual(normalizePlayer({ id: 'x', name: 'old', stats: oldStats }).stats, expected);
+  const s = new MemoryStorage({ [KEY]: JSON.stringify({ players: [{ id: 'p', name: 'P', stats: oldStats }], currentId: 'p' }) });
+  assert.deepEqual(new Profiles(s).current.stats, expected);
+});
+
+test('old 7-key stats save loads with bossClears filled as 0', () => {
+  const oldStats = { runs: 3, dailyRuns: 1, lifetimeCoins: 50, bestCombo: 12, fevers: 2, rocketsUsed: 4, nearMisses: 1 };
+  const expected = { ...oldStats, bossClears: 0 };
   assert.deepEqual(normalizePlayer({ id: 'x', name: 'old', stats: oldStats }).stats, expected);
   const s = new MemoryStorage({ [KEY]: JSON.stringify({ players: [{ id: 'p', name: 'P', stats: oldStats }], currentId: 'p' }) });
   assert.deepEqual(new Profiles(s).current.stats, expected);
@@ -101,7 +109,7 @@ test('recordRun updates records/stats and storage round-trips through normalize'
   assert.equal(p.best, 120);
   assert.equal(dailyBestOf(p, '2026-12-15'), 120);
   assert.equal(dailyBestOf(p, '2026-12-16'), 0);
-  assert.deepEqual(p.stats, { runs: 1, dailyRuns: 1, lifetimeCoins: 15, bestCombo: 40, fevers: 1, rocketsUsed: 0, nearMisses: 0 });
+  assert.deepEqual(p.stats, { runs: 1, dailyRuns: 1, lifetimeCoins: 15, bestCombo: 40, fevers: 1, rocketsUsed: 0, nearMisses: 0, bossClears: 0 });
   assert.equal(p.coins, 15 + r.rewardCoins);
   assert.deepEqual(new Profiles(s).current, JSON.parse(JSON.stringify(p)));
 });
